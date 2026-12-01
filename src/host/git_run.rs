@@ -189,9 +189,13 @@ mod tests {
         let repo = d.join("repo");
         std::fs::create_dir_all(repo.join(".git/hooks")).ok();
         let sh = |cmd: &str| {
+            // Only the config this test sets: a runner's own (git-lfs's filter) would run here.
             let ok = std::process::Command::new("sh")
                 .args(["-c", cmd])
                 .current_dir(&repo)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("HOME", &d)
                 .status();
             assert!(ok.unwrap().success(), "{cmd}");
         };
