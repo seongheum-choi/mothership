@@ -3,69 +3,64 @@
 //! run must leave. The workspace's clone cannot vouch for any of it: the session writes its
 //! refs, its objects, its commit graph and its `shallow` file.
 
-use super::{
-    TIMEOUT,
-    claude_dir::{Entry, Tree},
-};
+use super::{TIMEOUT, claude_dir::Files};
+use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Output, Stdio},
+    sync::{Arc, LazyLock, Mutex},
 };
-use tokio::process::Command;
+use tokio::{process::Command, sync::OwnedMutexGuard};
+
+/// One lock per kept repository, so requests of two sessions never fetch into it at once.
+static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
 
 pub(super) struct Upstream {
     repo: PathBuf,
     env: Vec<(String, String)>,
+    _lock: OwnedMutexGuard<()>,
 }
 
 impl Upstream {
-    /// `origin`'s URL as the clone's own config names it, which the session cannot edit; refused
-    /// when that config lets each worktree have a config of its own, which the session can.
-    pub async fn origin(clone_git: &Path, env: &[(String, String)]) -> Result<String, String> {
-        let up = Self {
-            repo: clone_git.to_path_buf(),
-            env: env.to_vec(),
-        };
-        let file = clone_git.join("config");
-        let get = |key| {
-            let mut cmd = Command::new("git");
-            cmd.args(["config", "--includes", "--file"])
-                .arg(&file)
-                .args(["--get", key]);
-            up.output(cmd)
-        };
-        let per_worktree = get("extensions.worktreeConfig").await?.stdout;
-        let per_worktree = String::from_utf8_lossy(&per_worktree).trim().to_lowercase();
-        if ["true", "yes", "on", "1"].contains(&per_worktree.as_str()) {
-            return Err(
-                "the clone sets `extensions.worktreeConfig`, which would let this \
-                        session configure git for the run; a person must do this"
-                    .into(),
-            );
-        }
-        let out = get("remote.origin.url").await?;
-        let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if url.is_empty() {
-            return Err(format!("no `origin` in {}", file.display()));
-        }
-        Ok(url)
-    }
-
-    /// Clones `url`'s `base` branch into `dir`, commits and trees only: blobs come as needed.
-    pub async fn clone(
-        dir: &Path,
+    /// The repository `url` is kept in under `root`, its `base` branch fetched now: one per
+    /// `origin`, taken by one request at a time. Made with commits and trees only: blobs come as
+    /// needed.
+    pub async fn open(
+        root: &Path,
         url: &str,
         base: &str,
         env: &[(String, String)],
     ) -> Result<Self, String> {
+        let digest = Sha256::digest(url.as_bytes());
+        let head: [u8; 8] = digest[..8].try_into().expect("SHA-256 is 32 bytes");
+        let hash = format!("{:016x}", u64::from_be_bytes(head));
+        let dir = root.join("upstream").join(hash);
+        let lock = {
+            let mut locks = LOCKS
+                .lock()
+                .expect("no request panics holding the upstream locks");
+            Arc::clone(locks.entry(dir.clone()).or_default())
+        };
+        let lock = lock.lock_owned().await;
         let up = Self {
             repo: dir.join("origin.git"),
             env: env.to_vec(),
+            _lock: lock,
         };
+        if up.repo.is_dir() {
+            let spec = format!("+refs/heads/{base}:refs/heads/{base}");
+            up.run(&["fetch", "--quiet", "--no-tags", "origin", &spec])
+                .await?;
+            return Ok(up);
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let _ = std::fs::remove_dir_all(dir.join("new.git"));
         let mut cmd = Command::new("git");
-        cmd.current_dir(dir).args([
+        cmd.current_dir(&dir).args([
             "clone",
             "--quiet",
             "--bare",
@@ -76,9 +71,11 @@ impl Upstream {
             base,
             "--",
             url,
-            "origin.git",
+            "new.git",
         ]);
         checked(up.output(cmd).await?, "clone")?;
+        // Only a whole clone takes the name, so a later request never fetches into half of one.
+        std::fs::rename(dir.join("new.git"), &up.repo).map_err(|e| e.to_string())?;
         Ok(up)
     }
 
@@ -103,22 +100,21 @@ impl Upstream {
         self.commit("refs/mothership/target").await
     }
 
-    /// Whether `target` has the `.claude` its fork point from `base` has.
-    pub async fn unchanged(&self, base: &str, target: &str) -> Result<bool, String> {
-        let fork = self.run(&["merge-base", base, target]).await?;
-        let fork = String::from_utf8_lossy(&fork).trim().to_string();
-        let out = self
-            .output(self.git(&["diff-tree", "--quiet", &fork, target, "--", ".claude"]))
-            .await?;
-        match out.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => checked(out, "diff-tree").map(|_| false),
+    /// `commit`'s `.claude`: its tree's id (none when it has none) and its files. Refused when
+    /// `commit` also has a `.claude` in other letter case, which a case-insensitive file system
+    /// would check out into the same directory.
+    pub async fn claude(&self, commit: &str) -> Result<(Option<String>, Files), String> {
+        let top = self.run(&["ls-tree", "-z", commit]).await?;
+        let mut id = None;
+        for (mode, oid, path) in records(&top)? {
+            match path.to_str() {
+                Some(".claude") if mode == "040000" => id = Some(oid.to_string()),
+                _ if path.as_os_str().as_bytes().eq_ignore_ascii_case(b".claude") => {
+                    return Err(unsupported(path));
+                }
+                _ => {}
+            }
         }
-    }
-
-    /// `commit`'s `.claude`, whole.
-    pub async fn claude(&self, commit: &str) -> Result<Tree, String> {
         let listed = self
             .run(&["ls-tree", "-r", "-z", commit, "--", ".claude"])
             .await?;
@@ -130,12 +126,12 @@ impl Upstream {
         if files.is_empty() || self.run(&fetch).await.is_err() {
             tracing::debug!("fetched no blobs ahead for {commit}");
         }
-        let mut tree = Tree::new();
+        let mut tree = Files::new();
         for (rel, exec, oid) in files {
             let bytes = self.run(&["cat-file", "blob", &oid]).await?;
-            tree.insert(rel, Entry::File { bytes, exec });
+            tree.insert(rel, (bytes, exec));
         }
-        Ok(tree)
+        Ok((id, tree))
     }
 
     fn git(&self, args: &[&str]) -> Command {
@@ -153,6 +149,7 @@ impl Upstream {
             .env_clear()
             .envs(self.env.iter().cloned())
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output();
@@ -172,28 +169,38 @@ fn checked(out: Output, what: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The records of `ls-tree -z`: mode, object, path.
+fn records(out: &[u8]) -> Result<Vec<(&str, &str, &Path)>, String> {
+    (out.split(|b| *b == 0).filter(|r| !r.is_empty()))
+        .map(record)
+        .collect()
+}
+
+fn record(record: &[u8]) -> Result<(&str, &str, &Path), String> {
+    let tab = (record.iter().position(|b| *b == b'\t')).ok_or("no tab in ls-tree")?;
+    let meta = std::str::from_utf8(&record[..tab]).map_err(|e| e.to_string())?;
+    let path = Path::new(OsStr::from_bytes(&record[tab + 1..]));
+    match meta.split(' ').collect::<Vec<_>>()[..] {
+        [mode, _, oid] => Ok((mode, oid, path)),
+        _ => Err(format!("not an ls-tree record: {meta}")),
+    }
+}
+
 /// The files of `ls-tree -r -z … -- .claude`: path under `.claude`, whether it is executable,
 /// blob. A link or a submodule there is refused, and so is a `.claude` that is not a directory.
 fn listing(out: &[u8]) -> Result<Vec<(PathBuf, bool, String)>, String> {
-    let mut files = Vec::new();
-    for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-        let tab = record.iter().position(|b| *b == b'\t').ok_or("no tab")?;
-        let (meta, path) = (String::from_utf8_lossy(&record[..tab]), &record[tab + 1..]);
-        let path = Path::new(OsStr::from_bytes(path));
-        let fields: Vec<&str> = meta.split(' ').collect();
-        let rel = path
-            .strip_prefix(".claude")
-            .ok()
-            .filter(|r| !r.as_os_str().is_empty());
-        let (exec, oid) = match fields[..] {
-            ["100644", "blob", oid] => (false, oid),
-            ["100755", "blob", oid] => (true, oid),
+    let file = |(mode, oid, path): (&str, &str, &Path)| {
+        let rel = (path.strip_prefix(".claude").ok())
+            .filter(|r| !r.as_os_str().is_empty())
+            .ok_or_else(|| unsupported(path))?;
+        let exec = match mode {
+            "100644" => false,
+            "100755" => true,
             _ => return Err(unsupported(path)),
         };
-        let rel = rel.ok_or_else(|| unsupported(path))?;
-        files.push((rel.to_path_buf(), exec, oid.to_string()));
-    }
-    Ok(files)
+        Ok((rel.to_path_buf(), exec, oid.to_string()))
+    };
+    records(out)?.into_iter().map(file).collect()
 }
 
 fn unsupported(path: &Path) -> String {
@@ -237,58 +244,72 @@ mod tests {
         }
     }
 
-    /// An `origin` whose `main` has a `.claude`, a branch that leaves it as it was and one that
-    /// changes it; read the way a `git` request reads them.
+    /// An `origin` whose `main` changed its `.claude` (a guard added) after `old` forked from it,
+    /// with `ok` forked after, `bad` changing it, and `case` adding a `.Claude`.
     #[tokio::test]
-    async fn tells_a_branch_that_changes_claude() {
+    async fn tells_which_branches_keep_the_default_branchs_claude() {
         let d = std::env::temp_dir().join(format!("mothership-up-{}", std::process::id()));
         let origin = d.join("origin");
-        std::fs::create_dir_all(origin.join(".claude/hooks")).unwrap();
+        let commit = |files: &[(&str, &str)], message: &str| {
+            for (path, text) in files {
+                let path = origin.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            git(&origin, &["add", "."]);
+            git(&origin, &["commit", "-qm", message]);
+        };
+        std::fs::create_dir_all(&origin).unwrap();
         git(&origin, &["init", "-q", "-b", "main"]);
-        std::fs::write(origin.join(".claude/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(origin.join(".claude/hooks")).unwrap();
         std::fs::write(origin.join(".claude/hooks/x"), "#!/bin/sh").unwrap();
         let exec = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(origin.join(".claude/hooks/x"), exec).unwrap();
-        git(&origin, &["add", "."]);
-        git(&origin, &["commit", "-qm", "init"]);
-        git(&origin, &["checkout", "-qb", "ok"]);
-        std::fs::write(origin.join("a"), "a").unwrap();
-        git(&origin, &["add", "."]);
-        git(&origin, &["commit", "-qm", "a"]);
-        git(&origin, &["checkout", "-qb", "bad"]);
-        std::fs::write(origin.join(".claude/settings.json"), r#"{"hooks":1}"#).unwrap();
-        git(&origin, &["commit", "-qam", "hook"]);
+        commit(&[(".claude/settings.json", "{}")], "init");
+        git(&origin, &["checkout", "-qb", "old"]);
+        commit(&[("a", "a")], "a");
         git(&origin, &["checkout", "-q", "main"]);
-        std::fs::write(origin.join("b"), "b").unwrap();
-        git(&origin, &["add", "."]);
-        git(&origin, &["commit", "-qm", "b"]);
+        commit(&[(".claude/settings.json", r#"{"deny":1}"#)], "guard");
+        git(&origin, &["checkout", "-qb", "ok"]);
+        commit(&[("b", "b")], "b");
+        git(&origin, &["checkout", "-qb", "bad"]);
+        commit(&[(".claude/settings.json", r#"{"hooks":1}"#)], "hook");
+        git(&origin, &["checkout", "-qb", "case", "main"]);
+        commit(&[(".Claude/settings.json", r#"{"hooks":1}"#)], "case");
+        git(&origin, &["checkout", "-q", "main"]);
 
         let env: Vec<(String, String)> = std::env::vars().collect();
-        let origin_git = origin.join(".git");
-        let url = Upstream::origin(&origin_git, &env).await;
-        assert!(url.unwrap_err().contains("no `origin`"));
         let url = origin.display().to_string();
-        let up = Upstream::clone(&d, &url, "main", &env).await.unwrap();
+        let up = Upstream::open(&d, &url, "main", &env).await.unwrap();
         let base = up.commit("refs/heads/main").await.unwrap();
         assert_eq!(base, git(&origin, &["rev-parse", "main"]));
-        let ok = up.fetch("ok").await.unwrap();
-        assert!(up.unchanged(&base, &ok).await.unwrap());
-        let bad = up.fetch("bad").await.unwrap();
-        assert!(!up.unchanged(&base, &bad).await.unwrap());
+        let (main_id, files) = up.claude(&base).await.unwrap();
+        let id = async |branch| up.claude(&up.fetch(branch).await.unwrap()).await.unwrap().0;
+        assert_eq!(id("ok").await, main_id);
+        assert_ne!(
+            id("old").await,
+            main_id,
+            "a reset to `old` would drop the guard"
+        );
+        assert_ne!(id("bad").await, main_id);
+        let case = up.claude(&up.fetch("case").await.unwrap()).await;
+        assert!(case.unwrap_err().contains(".Claude"));
         assert!(up.fetch("missing").await.is_err());
-
-        let tree = up.claude(&base).await.unwrap();
-        let file = |text: &str, exec| Entry::File {
-            bytes: text.into(),
-            exec,
-        };
+        let file = |text: &str, exec| (text.as_bytes().to_vec(), exec);
         assert_eq!(
-            tree,
-            Tree::from([
+            files,
+            Files::from([
                 ("hooks/x".into(), file("#!/bin/sh", true)),
-                ("settings.json".into(), file("{}", false)),
+                ("settings.json".into(), file(r#"{"deny":1}"#, false)),
             ])
         );
+        drop(up);
+
+        // The kept repository is fetched into the next time.
+        commit(&[("c", "c")], "c");
+        let up = Upstream::open(&d, &url, "main", &env).await.unwrap();
+        let base = up.commit("refs/heads/main").await.unwrap();
+        assert_eq!(base, git(&origin, &["rev-parse", "main"]));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

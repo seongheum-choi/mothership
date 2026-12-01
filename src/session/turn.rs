@@ -105,9 +105,12 @@ impl<S: Surface> Turn<'_, S> {
             crate::github::user_token::set_gh_token(&mut launch.env, token);
         }
         let (mut progress, mut host) = prepare(app, key, &mut launch)?;
-        let driven = self
-            .drive_all(launch, prompt, tickets, rx, queued, &mut progress)
-            .await;
+        let driven = tokio::select! {
+            driven = self.drive_all(launch, prompt, tickets, rx, queued, &mut progress) => driven,
+            () = host.broken() => Err(anyhow::anyhow!(
+                "stopped: a `git` run left `.claude/` as nobody wanted, and it could not be rebuilt"
+            )),
+        };
         // Before the workspace lock goes: a run still going would overlap the next turn.
         host.stop().await;
         driven
@@ -182,7 +185,7 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         commands: launch.commands.clone(),
         sandbox_image: launch.sandbox_image.clone(),
         sandbox_limits: launch.sandbox_limits.clone(),
-        git: launch.git.clone(),
+        git: host::GitRuns::new(launch.git.clone()),
         container_runtime: Arc::clone(&app.container_runtime),
         codex: app
             .codex_bin()

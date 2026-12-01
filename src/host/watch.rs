@@ -7,9 +7,17 @@ use std::{collections::HashSet, time::Duration};
 
 /// Serves `host`'s requests one at a time until stopped or dropped; either kills a run in
 /// flight.
-pub struct Watch(tokio::task::JoinHandle<()>);
+pub struct Watch(
+    tokio::task::JoinHandle<()>,
+    std::sync::Arc<tokio::sync::Notify>,
+);
 
 impl Watch {
+    /// Resolves once a run left the workspace in a state its turn must not go on in.
+    pub async fn broken(&self) {
+        self.1.notified().await;
+    }
+
     /// Stops serving and waits until a run in flight is killed, so the workspace is free.
     pub async fn stop(&mut self) {
         self.0.abort();
@@ -24,7 +32,8 @@ impl Drop for Watch {
 }
 
 pub fn watch(key: String, host: Host) -> Watch {
-    Watch(tokio::spawn(async move {
+    let broken = std::sync::Arc::clone(&host.git.broken);
+    let task = tokio::spawn(async move {
         let mut failed = HashSet::new();
         loop {
             // The agent may replace `runs/` with a link to somewhere mothership should not
@@ -53,7 +62,8 @@ pub fn watch(key: String, host: Host) -> Watch {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-    }))
+    });
+    Watch(task, broken)
 }
 
 impl Host {

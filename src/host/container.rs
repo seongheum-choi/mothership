@@ -219,7 +219,7 @@ mod tests {
             sandbox_image: image.map(String::from),
             sandbox_limits: Ok(CEILING),
             container_runtime: Arc::new(Runtime::new(runtime.into(), None, None, Duration::ZERO)),
-            git: None,
+            git: crate::host::GitRuns::new(None),
         }
     }
 
