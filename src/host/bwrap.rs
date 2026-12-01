@@ -35,6 +35,7 @@ enum Access {
 /// - its `Edit(…)` deny rules, and the names Claude Code's sandbox never lets Bash write
 ///   ([`PROTECTED_FILES`], [`PROTECTED_DIRS`]), are read-only again inside those;
 /// - `own` (the run's own directory) is readable and writable whatever the rules say;
+/// - a workspace without `.claude` gets an empty read-only one;
 /// - every directory it may write in, and every `.git` in them, is a mount point, which
 ///   cannot be removed, renamed or replaced;
 /// - in a PID namespace of its own, signals reach only processes in the same sandbox, and
@@ -109,6 +110,20 @@ pub fn args(
             mount(&mut args, path, access, &mut emptied);
         }
     }
+    // `guards` only finds what exists, so a missing `.claude` gets an empty read-only one in its
+    // place (bubblewrap leaves the empty directory behind): no run makes one for Claude Code to
+    // load, or for a `git` run to take as Claude Code's own.
+    let claude = workspace
+        .first()
+        .and_then(resolve)
+        .filter(|w| rules.writable.contains(w));
+    if let Some(claude) = claude.map(|w| w.join(".claude"))
+        && std::fs::symlink_metadata(&claude).is_err()
+    {
+        let p = claude.display().to_string();
+        args.extend(["--tmpfs".to_string(), p.clone()]);
+        emptied.push(p);
+    }
     args.extend(codex.map_or_default(super::codex::home_mounts));
     // Last, once the mounts inside them have their mount points.
     for dir in emptied {
@@ -118,18 +133,32 @@ pub fn args(
     args
 }
 
-/// Binds the workspace's `.claude` writable over its read-only mount, last so it lands on
-/// top; nothing when it is not a directory, since the mount would follow a link. A missing one
-/// has no read-only mount to lift.
-pub(super) fn reopen(args: &mut Vec<String>, workspace: &Path) {
+/// Binds the workspace's `.claude` writable over its read-only mount, and what it holds under
+/// the names `keep` read-only again, last so they land on top; nothing that is a link, since a
+/// mount would follow it. The caller makes a missing `.claude` first.
+pub(super) fn reopen(args: &mut Vec<String>, workspace: &Path, keep: &[&str]) {
     let Some(dir) = resolve(workspace).map(|w| w.join(".claude")) else {
         return;
     };
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-        let p = dir.to_string_lossy().into_owned();
-        let at = args.iter().rposition(|a| a == "--").unwrap_or(args.len());
-        args.splice(at..at, ["--bind".to_string(), p.clone(), p]);
+    let real = |p: &Path, dir: bool| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_symlink() && (!dir || m.is_dir()))
+    };
+    if !real(&dir, true) {
+        return;
     }
+    let mut mounts = vec![("--bind", dir.clone())];
+    mounts.extend(
+        keep.iter()
+            .map(|k| dir.join(k))
+            .filter(|p| real(p, false))
+            .map(|p| ("--ro-bind", p)),
+    );
+    let at = args.iter().rposition(|a| a == "--").unwrap_or(args.len());
+    let words = mounts.into_iter().flat_map(|(kind, p)| {
+        let p = p.to_string_lossy().into_owned();
+        [kind.to_string(), p.clone(), p]
+    });
+    args.splice(at..at, words);
 }
 
 /// The path rules of one session, resolved.

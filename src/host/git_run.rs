@@ -1,0 +1,251 @@
+//! What the two runs of a `git` request get. The first, under the session's own rules, fetches
+//! and checks. The second is the only one that may write `.claude`, and it is purely local: it
+//! gets no network, hooks, maintenance, submodules or LFS, no git configuration but the
+//! clone's own, no environment but the few variables named here, and on macOS no way to start a
+//! process at all. Whatever git starts would run with `.claude` writable, and on macOS it could
+//! leave the run's process group and outlive the check.
+
+use super::{bwrap, claude_dir::KEEP, seatbelt};
+use std::path::{Path, PathBuf};
+
+/// `-c` settings for every git either run starts: nothing the repository or the session
+/// configures may start a process.
+const SETTINGS: [&str; 10] = [
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "maintenance.auto=false",
+    "gc.auto=0",
+    "submodule.recurse=false",
+    "fetch.recurseSubmodules=false",
+    "filter.lfs.process=",
+    "filter.lfs.smudge=",
+    "filter.lfs.clean=",
+    "filter.lfs.required=false",
+];
+
+/// The first run's shell: `$1` the clone's `.git`, `$2` the branch to fetch, `$3` the default
+/// branch's commit; for a rebase, refused when any commit it replays touches `.claude`, in any
+/// letter case.
+pub(super) fn prepare(rebase: bool) -> String {
+    let settings: String = SETTINGS
+        .iter()
+        .map(|s| [" -c '", s, "'"].concat())
+        .collect();
+    let mut script = format!(
+        "exec 2>&1\n\
+         export GIT_DIR=\"$PWD/.git\" GIT_WORK_TREE=\"$PWD\" GIT_COMMON_DIR=\"$1\" \
+         GIT_NO_REPLACE_OBJECTS=1 GIT_LFS_SKIP_SMUDGE=1\n\
+         g() {{ git{settings} \"$@\"; }}\n\
+         g fetch --no-tags --no-recurse-submodules origin \"refs/heads/$2\" || exit\n"
+    );
+    if rebase {
+        script.push_str(
+            "fork=$(g merge-base \"$3\" HEAD) || exit\n\
+             touched=$(g rev-list --full-history \"$fork..HEAD\" -- ':(icase).claude') || exit\n\
+             if [ -n \"$touched\" ]; then echo 'Refused: commits on this branch change \
+             .claude/; a person must rebase it.'; exit 3; fi\n",
+        );
+    }
+    script
+}
+
+/// The second run's command line: `git` (the real binary, not a shim that starts it) with
+/// `op`, through `env -i` so nothing of the run's environment reaches it but `committer`.
+pub(super) fn local(
+    git: &Path,
+    clone_git: &Path,
+    cwd: &Path,
+    tmp: &Path,
+    committer: &[(String, String)],
+    op: &[&str],
+) -> Vec<String> {
+    let var = |k: &str, v: &Path| format!("{k}={}", v.display());
+    let mut args = vec![
+        "-i".to_string(),
+        "PATH=/usr/bin:/bin".into(),
+        var("HOME", tmp),
+        var("TMPDIR", tmp),
+        var("GIT_DIR", &cwd.join(".git")),
+        var("GIT_WORK_TREE", cwd),
+        var("GIT_COMMON_DIR", clone_git),
+        "GIT_CONFIG_NOSYSTEM=1".into(),
+        "GIT_CONFIG_GLOBAL=/dev/null".into(),
+        "GIT_NO_REPLACE_OBJECTS=1".into(),
+        "GIT_LFS_SKIP_SMUDGE=1".into(),
+        "GIT_TERMINAL_PROMPT=0".into(),
+    ];
+    args.extend(committer.iter().map(|(k, v)| format!("{k}={v}")));
+    args.push(git.display().to_string());
+    for s in SETTINGS.iter().chain(&["protocol.allow=never"]) {
+        args.extend(["-c".to_string(), (*s).to_string()]);
+    }
+    args.extend(op.iter().map(ToString::to_string));
+    args
+}
+
+/// `argv` from [`super::confinement`] with the workspace's `.claude` writable as well, but for
+/// [`KEEP`]; on macOS, with no process started either.
+pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
+    if Path::new(sandbox).file_name() == Some("bwrap".as_ref()) {
+        bwrap::reopen(argv, cwd, &KEEP);
+    } else if let Some(profile) = argv.get_mut(2) {
+        // Last, since Seatbelt takes the last rule that matches; under the workspace as written
+        // and as resolved, never under `.claude` resolved, since a link there could point anywhere.
+        let claude: Vec<PathBuf> = (seatbelt::resolved(cwd).iter())
+            .map(|w| w.join(".claude"))
+            .collect();
+        let filters = |kind: &str, under: &[&str]| -> String {
+            let at = |c: &PathBuf, u: &str| if u.is_empty() { c.clone() } else { c.join(u) };
+            let paths = claude
+                .iter()
+                .flat_map(|c| under.iter().map(move |u| at(c, u)));
+            let quoted =
+                paths.map(|p| format!("({kind} {})", seatbelt::quote(&p.to_string_lossy())));
+            quoted.collect::<Vec<_>>().join(" ")
+        };
+        for rule in [
+            format!("(allow file-write* {})\n", filters("subpath", &[""])),
+            // `.claude` itself stays, so what Claude Code keeps there cannot be moved away.
+            format!(
+                "(deny file-write* {} {})\n",
+                filters("literal", &[""]),
+                filters("subpath", &KEEP)
+            ),
+            "(deny process-fork)\n".into(),
+        ] {
+            profile.push_str(&rule);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn opens_claude_for_this_run_only() {
+        let ws = Path::new("/w/ws");
+        let profile = seatbelt::profile(
+            &Value::Null,
+            &[ws.into()],
+            &[],
+            "/r".as_ref(),
+            "/s".as_ref(),
+        );
+        assert!(!profile.contains("/w/ws/.claude"), "{profile}");
+        let mut argv = vec!["/usr/bin/sandbox-exec".into(), "-p".into(), profile.clone()];
+        reopen("/usr/bin/sandbox-exec", &mut argv, ws);
+        assert_eq!(
+            argv[2],
+            format!(
+                "{profile}(allow file-write* (subpath \"/w/ws/.claude\"))\n\
+                 (deny file-write* (literal \"/w/ws/.claude\") (subpath \"/w/ws/.claude/.cc-writes\") \
+                 (subpath \"/w/ws/.claude/settings.local.json\") (subpath \"/w/ws/.claude/worktrees\"))\n\
+                 (deny process-fork)\n"
+            )
+        );
+
+        let d = std::env::temp_dir().join(format!("mothership-gr-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("ws/.claude/worktrees")).unwrap();
+        std::os::unix::fs::symlink("/etc", d.join("ws/.claude/.cc-writes")).unwrap();
+        let ws = std::fs::canonicalize(d.join("ws")).unwrap();
+        let p = |rel: &str| ws.join(rel).display().to_string();
+        let mut argv: Vec<String> =
+            vec!["--ro-bind".into(), p(".claude"), p(".claude"), "--".into()];
+        reopen("/usr/bin/bwrap", &mut argv, &ws);
+        let (c, w) = (p(".claude"), p(".claude/worktrees"));
+        assert_eq!(
+            argv,
+            [
+                "--ro-bind",
+                &c,
+                &c,
+                "--bind",
+                &c,
+                &c,
+                "--ro-bind",
+                &w,
+                &w,
+                "--"
+            ]
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+        // With no `.claude`, nothing is mounted: a link there would be followed.
+        let mut argv = vec!["--".to_string()];
+        reopen("/usr/bin/bwrap", &mut argv, &ws);
+        assert_eq!(argv, ["--"]);
+    }
+
+    /// What the review of SH-415 found a run could start, set up in a repository's own config,
+    /// its hooks and its attributes: the second run starts none of it.
+    #[tokio::test]
+    async fn the_local_run_starts_nothing_the_repository_configures() {
+        let d = std::env::temp_dir().join(format!("mothership-gl-{}", std::process::id()));
+        let repo = d.join("repo");
+        std::fs::create_dir_all(repo.join(".git/hooks")).ok();
+        let sh = |cmd: &str| {
+            let ok = std::process::Command::new("sh")
+                .args(["-c", cmd])
+                .current_dir(&repo)
+                .status();
+            assert!(ok.unwrap().success(), "{cmd}");
+        };
+        sh("git init -q -b main . && git config user.name t && git config user.email t@t");
+        sh(
+            "echo '* filter=lfs' > .gitattributes && echo a > a && git add . && git commit -qm a && \
+            echo b > a && git commit -qam b",
+        );
+        // Set up only now, so the commits above start none of it.
+        let mark = |name: &str| format!("touch {}", d.join(name).display());
+        for (key, value) in [
+            ("core.fsmonitor", mark("fsmonitor")),
+            ("core.sshCommand", mark("ssh")),
+            ("filter.lfs.smudge", mark("lfs")),
+            ("filter.lfs.process", mark("lfs")),
+            ("filter.lfs.required", "true".into()),
+            ("gc.auto", "1".into()),
+            ("maintenance.auto", "true".into()),
+        ] {
+            sh(&format!("git config '{key}' '{value}'"));
+        }
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::write(&hook, format!("#!/bin/sh\n{}\n", mark("hook"))).unwrap();
+        sh("chmod +x .git/hooks/post-checkout");
+        let loose = || {
+            std::fs::read_dir(repo.join(".git/objects"))
+                .unwrap()
+                .count()
+        };
+        let before = loose();
+
+        let env: Vec<(String, String)> = std::env::vars().collect();
+        let git = super::super::clone::real_git(&env).await.unwrap();
+        let tmp = d.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let args = local(
+            &git,
+            &repo.join(".git"),
+            &repo,
+            &tmp,
+            &[],
+            &["reset", "--hard", "HEAD~1"],
+        );
+        let out = std::process::Command::new("/usr/bin/env")
+            .args(&args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "a\n");
+        for name in ["fsmonitor", "ssh", "lfs", "hook"] {
+            assert!(!d.join(name).exists(), "{name} ran");
+        }
+        assert_eq!(
+            loose(),
+            before,
+            "no gc or maintenance packed the loose objects"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

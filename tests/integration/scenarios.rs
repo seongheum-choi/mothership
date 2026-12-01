@@ -2465,9 +2465,14 @@ async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
     ensure!(std::fs::read_to_string(worktree.join(".claude/settings.json"))? == "v2");
     let log = git(&worktree, &["log", "--format=%s"])?;
     ensure!(log == "work\nv2\nv1", "{log}");
+    // A fetch under the session's own rules, then the local run that alone may write `.claude`.
     let sandbox = h.calls("sandbox-exec");
-    let profile = sandbox[0]["profile"].as_str().unwrap_or_default();
-    ensure!(profile.ends_with("/.claude\"))\n"), "{profile}");
+    ensure!(sandbox.len() == 2, "{sandbox:#?}");
+    let first = sandbox[0]["profile"].as_str().unwrap_or_default();
+    ensure!(!first.contains("/.claude\""), "{first}");
+    ensure!(sandbox[1]["program"] == "/usr/bin/env", "{sandbox:#?}");
+    let second = sandbox[1]["profile"].as_str().unwrap_or_default();
+    ensure!(second.ends_with("(deny process-fork)\n"), "{second}");
     let args = argv(&h.prompt_with(&prompt).await?);
     let system_prompt = flag(&args, "--append-system-prompt")?;
     ensure!(
