@@ -111,8 +111,9 @@ pub fn args(
         }
     }
     // `guards` only finds what exists, so a missing `.claude` gets an empty read-only one in its
-    // place (bubblewrap leaves the empty directory behind): no run makes one for Claude Code to
-    // load, or for a `git` run to take as Claude Code's own.
+    // place: no run makes one for Claude Code to load, or for a `git` run to take as Claude
+    // Code's own. bubblewrap leaves the empty directory behind, and it stays: git shows no empty
+    // directory, and removing it after a run would race a Codex turn that still has it mounted.
     let claude = workspace
         .first()
         .and_then(resolve)
