@@ -131,6 +131,9 @@ impl Surface for Linear {
         system_prompt.push_str(&work_instructions(mode.as_ref(), &delivery));
         if app.cfg.agent.host_sandbox.is_some() {
             system_prompt.extend(crate::host::commands_prompt(&repo.commands));
+            if repo.git {
+                system_prompt.push_str(&crate::host::git_prompt(&repo.base_branch));
+            }
             if repo.sandbox_image.is_some()
                 && let Ok(limits) = &repo.sandbox_limits
             {
@@ -150,6 +153,10 @@ impl Surface for Linear {
             commands: repo.commands.clone(),
             sandbox_image: repo.sandbox_image.clone(),
             sandbox_limits: repo.sandbox_limits.clone(),
+            git: repo.git.then(|| crate::host::GitRepo {
+                clone: repo.path.clone(),
+                base: repo.base_branch.clone(),
+            }),
             permission_mode: mode
                 .as_ref()
                 .and_then(|m| m.permission_mode.clone())

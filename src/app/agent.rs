@@ -35,6 +35,8 @@ pub struct Place<'a> {
     pub sandbox_image: Option<String>,
     /// The repository's `sandbox_limits`, or why its `sandbox` runs are refused.
     pub sandbox_limits: Result<crate::host::limits::Limits, String>,
+    /// The repository the workspace is a worktree of, for its `git` runs.
+    pub git: Option<crate::host::GitRepo>,
     pub permission_mode: String,
     /// The mode and repository a runner or model may come from.
     pub scopes: Scopes<'a>,
@@ -68,6 +70,7 @@ impl App {
             commands: place.commands,
             sandbox_image: place.sandbox_image,
             sandbox_limits: place.sandbox_limits,
+            git: place.git,
             cwd: place.cwd,
             system_prompt: place.system_prompt,
             resume: rec.resume(chosen.runner),

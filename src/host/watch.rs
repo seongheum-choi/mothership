@@ -62,6 +62,7 @@ impl Host {
             Request::Codex(_) => "Codex run".to_string(),
             Request::Command(name) => format!("`{name}`"),
             Request::Sandbox(_) => "Sandbox run".to_string(),
+            Request::Git(op) => format!("`git {}`", op.name()),
         };
         self.report(&format!("{what} {id} started"));
         let outcome = match process::RunDir::create(&self.run_root) {
@@ -72,6 +73,7 @@ impl Host {
                         .await
                 }
                 Request::Sandbox(run) => self.sandbox(id, run).await,
+                Request::Git(op) => self.git(&dir.0, *op, &request::log(&self.runs, id)).await,
             },
             Err(e) => Err(format!("cannot make a directory for the run: {e}")),
         };

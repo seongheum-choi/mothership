@@ -7,9 +7,11 @@
 
 mod after_remove;
 mod bwrap;
+mod claude_dir;
 mod codex;
 mod command;
 mod container;
+mod git;
 pub mod limits;
 mod process;
 mod request;
@@ -17,11 +19,13 @@ mod runtime;
 mod sandbox;
 mod seatbelt;
 mod seccomp;
+mod upstream;
 mod watch;
 
 pub use after_remove::after_worktree_remove;
 pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
+pub use git::{GitRepo, prompt as git_prompt};
 pub use runtime::Runtime;
 pub use sandbox::prompt as sandbox_prompt;
 pub use watch::{Watch, watch};
@@ -79,6 +83,8 @@ pub struct Host {
     pub sandbox_limits: Result<limits::Limits, String>,
     /// `CONTAINER_RUNTIME`, which starts `sandbox` runs' containers, shared by every session.
     pub container_runtime: Arc<Runtime>,
+    /// The repository the workspace is a worktree of, for `git` runs; `None` refuses them.
+    pub git: Option<GitRepo>,
 }
 
 /// Paths a Codex run reads besides the session's: Codex's home (its login and config) and

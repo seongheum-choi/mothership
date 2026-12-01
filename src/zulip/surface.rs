@@ -54,6 +54,7 @@ fn launch(app: &App, key: &str) -> Result<Launch> {
         commands: BTreeMap::new(),
         sandbox_image: None,
         sandbox_limits: Ok(crate::host::limits::Limits::default()),
+        git: None,
         permission_mode: app.cfg.agent.chat_permission_mode.clone(),
         scopes: choice::Scopes::default(),
     };

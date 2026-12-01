@@ -218,7 +218,7 @@ pub(super) fn regex(pattern: &str) -> String {
     format!("(regex #\"{pattern}\")")
 }
 
-fn resolved(path: &Path) -> Vec<PathBuf> {
+pub(super) fn resolved(path: &Path) -> Vec<PathBuf> {
     let mut paths = vec![path.to_path_buf()];
     paths.extend(std::fs::canonicalize(path).ok().filter(|real| real != path));
     paths
@@ -264,7 +264,7 @@ pub(super) fn escape(s: &str) -> String {
         .collect()
 }
 
-fn quote(s: &str) -> String {
+pub(super) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
