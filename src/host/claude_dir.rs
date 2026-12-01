@@ -124,8 +124,9 @@ fn wanted(files: &Files, before: &Tree) -> Tree {
 }
 
 /// Holds `root` to what a run may leave there: as it was (`before`), or `files` beside the
-/// [`KEEP`] entries it had. Anything else is set aside and `root` rebuilt from `files`; what
-/// this returns names each difference. An error means `root` may hold neither.
+/// [`KEEP`] entries it had. Anything else is rebuilt in place from `files` (see
+/// [`super::rebuild`]); what this returns names each difference. An error means `root` may
+/// hold neither.
 pub(super) fn settle(root: &Path, before: &Tree, files: &Files) -> Result<Vec<String>, String> {
     let after = snapshot(root);
     let want = wanted(files, before);
@@ -145,7 +146,15 @@ pub(super) fn settle(root: &Path, before: &Tree, files: &Files) -> Result<Vec<St
             .filter(|r| !after.contains_key(*r))
             .map(|r| format!("{} was missing", name(r))),
     );
-    rebuild(root, before, files).map_err(|e| format!("cannot rebuild `.claude`: {e}"))?;
+    let kept: Vec<(&std::ffi::OsStr, (u64, u64))> = (before.iter())
+        .filter_map(|(rel, e)| match e {
+            Entry::Kept(dev, ino) => Some((rel.as_os_str(), (*dev, *ino))),
+            _ => None,
+        })
+        .collect();
+    let workspace = root.parent().ok_or("`.claude` has no workspace")?;
+    super::rebuild::rebuild(workspace, &kept, files)
+        .map_err(|e| format!("cannot rebuild `.claude`: {e}"))?;
     Ok(differences)
 }
 
@@ -154,93 +163,70 @@ pub(super) fn holds(before: &Tree, files: &Files) -> bool {
     wanted(files, before) == *before
 }
 
-/// A `git` run's `.claude`, settled when asked and again when dropped: when the run's turn
-/// stops it midway, or the next run or the turn's end replaces it. By then Claude Code may have
-/// rewritten what it keeps, so that is taken as it is.
+/// A `git` run's `.claude`, settled when asked and again when dropped: when its turn stops the
+/// run midway, before the next run starts, or when the turn ends. By then Claude Code may have
+/// rewritten what it keeps, so that is taken as it is. When `.claude` cannot be rebuilt, the
+/// workspace is marked broken in `marker` (see [`super::git::refuse_broken`]).
 pub(super) struct Pending {
     root: PathBuf,
     before: Tree,
     files: Files,
+    marker: PathBuf,
+    /// A newer run settled `.claude` since; this one's tree is no longer what it must hold.
+    retired: bool,
 }
 
 impl Pending {
-    pub fn new(root: PathBuf, before: Tree, files: Files) -> Self {
+    pub fn new(root: PathBuf, before: Tree, files: Files, marker: PathBuf) -> Self {
         Self {
             root,
             before,
             files,
+            marker,
+            retired: false,
         }
     }
 
+    /// Settles now; on an error, marks the workspace broken too.
     pub fn settle(&self) -> Result<Vec<String>, String> {
-        settle(&self.root, &self.before, &self.files)
+        self.marked(settle(&self.root, &self.before, &self.files))
+    }
+
+    /// Drops this one without settling it: a newer run's tree is what `.claude` must hold now.
+    pub fn retire(mut self) {
+        self.retired = true;
+    }
+
+    fn marked(&self, settled: Result<Vec<String>, String>) -> Result<Vec<String>, String> {
+        if let Err(e) = &settled {
+            let why = format!("{}: {e}\n", self.root.display());
+            let made = (self.marker.parent().map_or(Ok(()), std::fs::create_dir_all))
+                .and_then(|()| std::fs::write(&self.marker, why));
+            if let Err(e) = made {
+                tracing::error!("cannot mark {} broken: {e}", self.marker.display());
+            }
+        }
+        settled
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
+        if self.retired {
+            return;
+        }
         let kept = |e: &Entry| matches!(e, Entry::Kept(..));
         let mut before: Tree = (self.before.iter())
             .filter(|(_, e)| !kept(e))
             .map(|(r, e)| (r.clone(), e.clone()))
             .collect();
         before.extend(snapshot(&self.root).into_iter().filter(|(_, e)| kept(e)));
-        match settle(&self.root, &before, &self.files) {
+        match self.marked(settle(&self.root, &before, &self.files)) {
             Ok(found) if found.is_empty() => {}
             Ok(found) => tracing::warn!("rebuilt {}: {}", self.root.display(), found.join(", ")),
-            Err(e) => tracing::warn!(
-                "{} may hold what no `git` run wanted: {e}",
-                self.root.display()
-            ),
+            Err(e) => tracing::error!("{} could not be rebuilt: {e}", self.root.display()),
         }
     }
-}
-
-/// Moves `root` aside, makes it anew from `files` and the [`KEEP`] entries `before` had, then
-/// removes what was set aside.
-fn rebuild(root: &Path, before: &Tree, files: &Files) -> io::Result<()> {
-    let name = format!(".claude.{}.old", super::request::unique());
-    let aside = root.with_file_name(name);
-    match std::fs::rename(root, &aside) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    std::fs::create_dir(root)?;
-    if std::fs::symlink_metadata(&aside).is_ok_and(|m| m.is_dir()) {
-        for (rel, kept) in before.iter().filter(|(_, e)| matches!(e, Entry::Kept(..))) {
-            let at = std::fs::symlink_metadata(aside.join(rel));
-            if at.is_ok_and(|m| Entry::Kept(m.dev(), m.ino()) == *kept) {
-                std::fs::rename(aside.join(rel), root.join(rel))?;
-            }
-        }
-    }
-    for (rel, (bytes, exec)) in files {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        super::request::write_new(&path, bytes)?;
-        let mode = if *exec { 0o755 } else { 0o644 };
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
-    }
-    remove(&aside)
-}
-
-/// Removes `path` and all it holds, opening up any directory a run made unreadable first;
-/// links are removed, never followed.
-fn remove(path: &Path) -> io::Result<()> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        meta => meta?,
-    };
-    if !meta.is_dir() {
-        return std::fs::remove_file(path);
-    }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-    for entry in std::fs::read_dir(path)? {
-        remove(&entry?.path())?;
-    }
-    std::fs::remove_dir(path)
 }
 
 #[cfg(test)]
@@ -326,7 +312,7 @@ mod tests {
         assert_eq!(left.len(), 2, "nothing set aside is left: {left:?}");
 
         // `.claude` itself swapped for a link to elsewhere.
-        remove(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
         std::os::unix::fs::symlink(base.join("secret"), &root).unwrap();
         let found = settle(&root, &good, &files).unwrap();
         assert!(

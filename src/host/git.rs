@@ -13,14 +13,14 @@
 //!   has it, or mothership rebuilds it from what it read from `origin`; when it cannot, the
 //!   turn is stopped.
 
-use super::{Host, claude_dir, clone, git_run, process, upstream::Upstream};
+use super::{
+    Host, claude_dir, clone, git_run, git_state::refuse_broken, process, upstream::Upstream,
+};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::ExitStatus,
-    sync::{Arc, Mutex},
 };
-use tokio::sync::Notify;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Op {
@@ -44,25 +44,6 @@ impl Op {
 pub struct GitRepo {
     pub clone: PathBuf,
     pub base: String,
-}
-
-/// A session's `git` runs: the repository they act on (`None` refuses them), what the last one
-/// must leave in `.claude`, checked again when it is dropped with the turn's watch, and the
-/// signal that stops the turn when `.claude` could not be rebuilt.
-pub struct GitRuns {
-    repo: Option<GitRepo>,
-    last: Mutex<Option<claude_dir::Pending>>,
-    pub(super) broken: Arc<Notify>,
-}
-
-impl GitRuns {
-    pub fn new(repo: Option<GitRepo>) -> Self {
-        Self {
-            repo,
-            last: Mutex::default(),
-            broken: Arc::default(),
-        }
-    }
 }
 
 /// `{"kind": "git", "op": "rebase" | "reset"}`.
@@ -104,6 +85,8 @@ struct Plan {
 
 impl Host {
     pub(super) async fn git(&self, dir: &Path, op: Op, log: &Path) -> Result<Value, String> {
+        self.git.begin();
+        refuse_broken(&self.git.marker).inspect_err(|_| self.git.broken.notify_one())?;
         let plan = self.plan(op).await?;
         let args = [
             "-c".into(),
@@ -201,19 +184,15 @@ impl Host {
         let mut sandbox = self.profile(&self.settings, &dir.0, None)?;
         git_run::reopen(&self.sandbox, &mut sandbox, &self.cwd);
         // Settled whatever the run did: when it ends, when its turn stops it midway, and again
-        // when the turn ends.
-        // Read only now: Claude Code may have rewritten its own files during the first run.
+        // before the next run and when the turn ends. Read only now: Claude Code may have rewritten its own files during the first run.
         let before = claude_dir::snapshot(&claude);
-        let pending = claude_dir::Pending::new(claude, before, plan.files);
+        let marker = self.git.marker.clone();
+        let pending = claude_dir::Pending::new(claude, before, plan.files, marker);
         let out = self
             .confined(sandbox, &dir.0, "/usr/bin/env", &args, None)
             .await;
         let settled = pending.settle();
-        *self
-            .git
-            .last
-            .lock()
-            .expect("no run panics holding the last git run") = Some(pending);
+        self.git.finish(pending);
         let differences = settled.inspect_err(|_| self.git.broken.notify_one())?;
         let out = out?;
         output.extend(out.stdout);

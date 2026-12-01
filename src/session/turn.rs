@@ -159,6 +159,8 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         // The progress file of the layout before session directories.
         std::fs::remove_file(&dir)?;
     }
+    let marker = host::broken_marker(&app.cfg.home, &launch.cwd);
+    host::refuse_broken(&marker).map_err(anyhow::Error::msg)?;
     let tmp = app.tmp.create(key)?;
     // After `AGENT_ENV`, so a shared `TMPDIR` from `.env` is overridden.
     for var in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
@@ -185,7 +187,7 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         commands: launch.commands.clone(),
         sandbox_image: launch.sandbox_image.clone(),
         sandbox_limits: launch.sandbox_limits.clone(),
-        git: host::GitRuns::new(launch.git.clone()),
+        git: host::GitRuns::new(launch.git.clone(), marker),
         container_runtime: Arc::clone(&app.container_runtime),
         codex: app
             .codex_bin()

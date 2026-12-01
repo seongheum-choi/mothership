@@ -8,8 +8,10 @@
 use super::{bwrap, claude_dir::KEEP, seatbelt};
 use std::path::{Path, PathBuf};
 
-/// `-c` settings for every git either run starts: nothing the repository or the session
-/// configures may start a process.
+/// `-c` settings for every git either run starts, so nothing the session configures starts a
+/// process. A filter or merge driver the clone's own config defines, other than LFS, is not
+/// known by name and still runs on Linux for a path the branch's attributes give it (on macOS
+/// the second run cannot start it); what it writes in `.claude` is held by the rebuild.
 const SETTINGS: [&str; 10] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
@@ -25,7 +27,9 @@ const SETTINGS: [&str; 10] = [
 
 /// The first run's shell: `$1` the clone's `.git`, `$2` the branch to fetch, `$3` the default
 /// branch's commit; for a rebase, refused when any commit it replays touches `.claude`, in any
-/// letter case.
+/// letter case. The refusal is only advisory: it runs with the session's environment on objects
+/// the session can write, so it spares an honest branch a rebuild, and the rebuild after the
+/// second run is what holds `.claude`.
 pub(super) fn prepare(rebase: bool) -> String {
     let settings: String = SETTINGS
         .iter()
