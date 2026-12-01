@@ -31,12 +31,19 @@ pub(super) fn rebuild(
         OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    let claude = if let Ok(fd) = open_dir(&ws, ".claude") {
-        fd
-    } else {
-        remove_at(&ws, OsStr::new(".claude"))?;
-        rustix::fs::mkdirat(&ws, ".claude", Mode::from_raw_mode(0o755))?;
-        open_dir(&ws, ".claude")?
+    let claude = match open_dir(&ws, ".claude") {
+        Ok(fd) => fd,
+        // A directory a run made unreadable: opened up, so what Claude Code keeps in it stays.
+        Err(e) if e.raw_os_error() == Some(Errno::ACCESS.raw_os_error()) => {
+            open_up(&ws, OsStr::new(".claude"))?;
+            open_dir(&ws, ".claude")?
+        }
+        // Missing, or a link or a file: nothing of Claude Code's is in it to keep.
+        Err(_) => {
+            remove_at(&ws, OsStr::new(".claude"))?;
+            rustix::fs::mkdirat(&ws, ".claude", Mode::from_raw_mode(0o755))?;
+            open_dir(&ws, ".claude")?
+        }
     };
     for name in names(&claude)? {
         let keep = kept.iter().find(|(k, _)| *k == name.as_os_str());
@@ -212,6 +219,14 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(outside.join("keep/secret")).unwrap(),
             "s"
+        );
+
+        // `.claude` itself unreadable: opened up, and Claude Code's `worktrees` stays.
+        std::fs::set_permissions(ws.join(".claude"), PermissionsExt::from_mode(0o000)).unwrap();
+        rebuild(&ws, &kept, &files).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(ws.join(".claude/worktrees/w/f")).unwrap(),
+            "f"
         );
 
         // `.claude` itself a link out: removed as a link, made anew.

@@ -53,8 +53,10 @@ impl GitRuns {
 }
 
 /// Where a workspace is marked broken, under `home` where no session may write: a `git` run
-/// left its `.claude` as nobody wanted and it could not be rebuilt.
+/// left its `.claude` as nobody wanted and it could not be rebuilt. Keyed by the workspace's
+/// resolved path, so every spelling of it is refused alike.
 pub fn broken_marker(home: &Path, workspace: &Path) -> PathBuf {
+    let workspace = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let digest = Sha256::digest(workspace.as_os_str().as_encoded_bytes());
     let head: [u8; 8] = digest[..8].try_into().expect("SHA-256 is 32 bytes");
     home.join("broken")
@@ -125,6 +127,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mothership-brk-{}", std::process::id()));
         let marker = broken_marker(&d, Path::new("/w/ws"));
         assert_eq!(marker.parent(), Some(d.join("broken").as_path()));
+        // Another spelling of a workspace that exists is the same workspace.
+        std::fs::create_dir_all(d.join("real/ws")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+        let real = broken_marker(&d, &d.join("real/ws"));
+        assert_eq!(broken_marker(&d, &d.join("link/ws")), real);
+        assert_eq!(broken_marker(&d, &d.join("real/./ws/")), real);
         assert_ne!(marker, broken_marker(&d, Path::new("/w/other")));
         assert_eq!(refuse_broken(&marker), Ok(()));
         std::fs::create_dir_all(marker.parent().unwrap()).unwrap();

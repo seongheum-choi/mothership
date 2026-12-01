@@ -58,7 +58,7 @@ pub fn parse(value: &Value) -> Result<Op, String> {
 /// What the session's system prompt says about `git` requests.
 pub fn prompt(base: &str) -> String {
     format!(
-        "Your Bash sandbox cannot write `.claude/`, so `git rebase` and `git reset --hard` stop \
+        "Your Bash sandbox cannot write `.claude/`'s settings, hooks, skills, commands or agents, so `git rebase` and `git reset --hard` stop \
          halfway when the two sides differ there. Ask mothership for them instead: write \
          `{{\"kind\": \"git\", \"op\": \"rebase\"}}` (rebase the current branch onto \
          `origin/{base}`, fetched first) or `{{\"kind\": \"git\", \"op\": \"reset\"}}` (`git \
