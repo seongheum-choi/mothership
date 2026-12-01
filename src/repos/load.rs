@@ -32,6 +32,7 @@ struct Entry {
     mcp_configs: Vec<String>,
     #[serde(default)]
     commands: BTreeMap<String, String>,
+    after_worktree_remove: Option<String>,
     sandbox_image: Option<String>,
     /// Checked by [`crate::host::limits::ceiling`]; a bad one refuses only sandbox runs.
     #[serde(default)]
@@ -138,24 +139,12 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
                 .transpose()?,
         );
         let models = model_fields(&name, &entry)?;
-        if let Some((bad, _)) = entry.commands.iter().find(|(n, c)| {
-            c.trim().is_empty()
-                || n.is_empty()
-                || !n
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-        }) {
-            bail!(
-                "repo {name:?} command {bad:?} needs a name of letters, digits, - and _ and a command"
-            );
-        }
-        if let Some(image) = entry.sandbox_image.as_deref().filter(|i| {
-            i.is_empty()
-                || i.starts_with('-')
-                || i.chars().any(|c| c.is_whitespace() || c.is_control())
-        }) {
-            bail!("repo {name:?} sandbox_image {image:?} is not an image name");
-        }
+        super::runs::check(
+            &name,
+            &entry.commands,
+            entry.after_worktree_remove.as_deref(),
+            entry.sandbox_image.as_deref(),
+        )?;
         repos.push(Repo {
             path,
             base_branch: entry.base_branch.unwrap_or_else(|| "main".into()),
@@ -171,6 +160,7 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
             git: entry.git,
             review: entry.review_backend,
             commands: entry.commands,
+            after_worktree_remove: entry.after_worktree_remove,
             sandbox_image: entry.sandbox_image,
             sandbox_limits: crate::host::limits::ceiling(&entry.sandbox_limits),
             name,
@@ -227,6 +217,7 @@ mod tests {
         let (repos, prompts) = parse(
             r#"[{"name": "app", "path": "/src/app", "prompt_file": "~/p.md",
                  "mcp_configs": ["/etc/mcp.json"], "commands": {"pnpm-install": "pnpm i"},
+                 "after_worktree_remove": "scripts/db.sh prune",
                  "sandbox_image": "mothership-sandbox/app:1"},
                 {"name": "lib", "path": "/src/lib/", "base_branch": "trunk"},
                 {"name": "notes", "path": "~/notes", "git": false}]"#,
@@ -238,6 +229,11 @@ mod tests {
         assert_eq!(repos[0].mcp_configs, [PathBuf::from("/etc/mcp.json")]);
         assert_eq!(repos[0].commands["pnpm-install"], "pnpm i");
         assert!(repos[1].commands.is_empty());
+        assert_eq!(
+            repos[0].after_worktree_remove.as_deref(),
+            Some("scripts/db.sh prune")
+        );
+        assert_eq!(repos[1].after_worktree_remove, None);
         assert_eq!(
             repos[0].sandbox_image.as_deref(),
             Some("mothership-sandbox/app:1")
@@ -419,6 +415,10 @@ mod tests {
             let json = format!(r#"[{{"name": "a", "path": "/a", "commands": {commands}}}]"#);
             assert!(error(&json).contains("needs a name"), "{commands}");
         }
+        assert!(
+            error(r#"[{"name": "a", "path": "/a", "after_worktree_remove": " "}]"#)
+                .contains("after_worktree_remove is blank")
+        );
         assert!(
             error(r#"[{"name": "a", "path": "/a", "prompt_file": "p.md"}]"#)
                 .contains(r#"repo "a" prompt_file: path p.md must be absolute"#)

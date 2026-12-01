@@ -2,8 +2,10 @@
 //! Codex, whose login and binary are out of Bash's reach and whose sandbox cannot nest inside
 //! Claude Code's, the repository's named commands, and its code in a disposable container. The
 //! agent writes a request into its session directory; mothership runs it confined by the
-//! session's own rules, or in the container, and writes the answer next to it.
+//! session's own rules, or in the container, and writes the answer next to it. A repository's
+//! `after_worktree_remove` runs confined the same way when one of its worktrees goes.
 
+mod after_remove;
 mod bwrap;
 mod codex;
 mod command;
@@ -17,6 +19,7 @@ mod seatbelt;
 mod seccomp;
 mod watch;
 
+pub use after_remove::after_worktree_remove;
 pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
 pub use runtime::Runtime;

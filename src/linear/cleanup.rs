@@ -1,5 +1,6 @@
 //! What closing, deleting or unassigning an issue ends: its running sessions, and once closed,
-//! its worktrees and the processes its sessions left running.
+//! its worktrees, with the repository's `after_worktree_remove`, and the processes its sessions
+//! left running.
 
 use crate::{
     app::App,
@@ -125,11 +126,15 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
         }
         if workspace.exists() {
             match worktree::remove(&repo.path, &workspace).await {
-                Ok(true) => tracing::info!(
-                    "[{sid}] removed worktree {} from {}",
-                    workspace.display(),
-                    repo.name
-                ),
+                Ok(true) => {
+                    tracing::info!(
+                        "[{sid}] removed worktree {} from {}",
+                        workspace.display(),
+                        repo.name
+                    );
+                    // Under the lock, so a session cutting the worktree again waits for it.
+                    crate::host::after_worktree_remove(app, &sid, repo, &workspace).await;
+                }
                 Ok(false) => {
                     tracing::warn!(
                         "[{sid}] keeping worktree {}: it has uncommitted changes",
