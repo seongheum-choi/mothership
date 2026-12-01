@@ -31,7 +31,7 @@ struct Entry {
     #[serde(default)]
     mcp_configs: Vec<String>,
     #[serde(default)]
-    commands: BTreeMap<String, String>,
+    commands: BTreeMap<String, super::runs::Command>,
     after_worktree_remove: Option<String>,
     sandbox_image: Option<String>,
     /// Checked by [`crate::host::limits::ceiling`]; a bad one refuses only sandbox runs.
@@ -141,10 +141,10 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
         let models = model_fields(&name, &entry)?;
         super::runs::check(
             &name,
-            &entry.commands,
             entry.after_worktree_remove.as_deref(),
             entry.sandbox_image.as_deref(),
         )?;
+        let (commands, command_whens) = super::runs::commands(&name, entry.commands)?;
         repos.push(Repo {
             path,
             base_branch: entry.base_branch.unwrap_or_else(|| "main".into()),
@@ -159,7 +159,8 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
                 .collect::<Result<_>>()?,
             git: entry.git,
             review: entry.review_backend,
-            commands: entry.commands,
+            commands,
+            command_whens,
             after_worktree_remove: entry.after_worktree_remove,
             sandbox_image: entry.sandbox_image,
             sandbox_limits: crate::host::limits::ceiling(&entry.sandbox_limits),
@@ -216,7 +217,9 @@ mod tests {
     fn parses_entries_with_defaults() {
         let (repos, prompts) = parse(
             r#"[{"name": "app", "path": "/src/app", "prompt_file": "~/p.md",
-                 "mcp_configs": ["/etc/mcp.json"], "commands": {"pnpm-install": "pnpm i"},
+                 "mcp_configs": ["/etc/mcp.json"], "commands": {"pnpm-install": "pnpm i",
+                 "push": {"command": "scripts/push.sh", "when": "Instead of git push"},
+                 "db": {"command": "scripts/db.sh"}},
                  "after_worktree_remove": "scripts/db.sh prune",
                  "sandbox_image": "mothership-sandbox/app:1"},
                 {"name": "lib", "path": "/src/lib/", "base_branch": "trunk"},
@@ -228,6 +231,12 @@ mod tests {
         assert!(repos[0].git);
         assert_eq!(repos[0].mcp_configs, [PathBuf::from("/etc/mcp.json")]);
         assert_eq!(repos[0].commands["pnpm-install"], "pnpm i");
+        assert_eq!(repos[0].commands["push"], "scripts/push.sh");
+        assert_eq!(repos[0].commands["db"], "scripts/db.sh");
+        assert_eq!(
+            repos[0].command_whens.iter().collect::<Vec<_>>(),
+            [(&"push".to_string(), &"Instead of git push".to_string())]
+        );
         assert!(repos[1].commands.is_empty());
         assert_eq!(
             repos[0].after_worktree_remove.as_deref(),
@@ -411,10 +420,28 @@ mod tests {
         assert!(error(r#"[{"name": "a", "path": "/a", "lables": []}]"#).contains("unknown field"));
         assert!(error(r#"[{"name": "a b", "path": "/a"}]"#).contains("must be letters"));
         assert!(error(r#"[{"name": "a", "path": "rel"}]"#).contains("must be absolute"));
-        for commands in [r#"{"a b": "x"}"#, r#"{"": "x"}"#, r#"{"x": " "}"#] {
+        for commands in [
+            r#"{"a b": "x"}"#,
+            r#"{"": "x"}"#,
+            r#"{"x": " "}"#,
+            r#"{"x": {"command": " ", "when": "y"}}"#,
+        ] {
             let json = format!(r#"[{{"name": "a", "path": "/a", "commands": {commands}}}]"#);
             assert!(error(&json).contains("needs a name"), "{commands}");
         }
+        assert!(
+            error(
+                r#"[{"name": "a", "path": "/a", "commands": {"x": {"command": "y", "when": ""}}}]"#
+            )
+            .contains(r#"command "x" has a blank `when`"#)
+        );
+        assert!(
+            error(
+                r#"[{"name": "a", "path": "/a", "commands": {"x": {"command": "y", "if": "z"}}}]"#
+            )
+            .contains("did not match any variant"),
+            "an object with an unknown field"
+        );
         assert!(
             error(r#"[{"name": "a", "path": "/a", "after_worktree_remove": " "}]"#)
                 .contains("after_worktree_remove is blank")

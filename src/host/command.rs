@@ -7,14 +7,21 @@ use super::Host;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
-/// What the session's system prompt says about `commands`, when the repository has any.
-pub fn prompt(commands: &BTreeMap<String, String>) -> Option<String> {
+/// What the session's system prompt says about `commands`, when the repository has any, with
+/// when to use each one whose `whens` entry says so.
+pub fn prompt(
+    commands: &BTreeMap<String, String>,
+    whens: &BTreeMap<String, String>,
+) -> Option<String> {
     if commands.is_empty() {
         return None;
     }
     let list: Vec<String> = commands
         .iter()
-        .map(|(name, command)| format!("- `{name}`: `{command}`"))
+        .map(|(name, command)| match whens.get(name) {
+            Some(when) => format!("- `{name}`: {when} (runs `{command}`)"),
+            None => format!("- `{name}`: `{command}`"),
+        })
         .collect();
     Some(format!(
         "Your Bash sandbox refuses some of this repository's setup, so mothership runs these \
@@ -61,5 +68,31 @@ impl Host {
         } else {
             Err(format!("`{name}` exited ({}):\n{output}", out.status))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_each_command_with_when_to_use_it_if_it_says() {
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        assert_eq!(prompt(&BTreeMap::new(), &BTreeMap::new()), None);
+        let text = prompt(
+            &map(&[("install", "pnpm i"), ("push", "scripts/push.sh")]),
+            &map(&[("push", "Instead of `git push` in Bash")]),
+        )
+        .unwrap();
+        assert!(text.contains("\n- `install`: `pnpm i`\n"), "{text}");
+        assert!(
+            text.contains("\n- `push`: Instead of `git push` in Bash (runs `scripts/push.sh`)\n"),
+            "{text}"
+        );
     }
 }
