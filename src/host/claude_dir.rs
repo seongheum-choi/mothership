@@ -278,7 +278,9 @@ mod tests {
         std::fs::create_dir(root.join("skills")).unwrap();
         std::fs::write(root.join("skills/x.md"), "x").unwrap();
         std::fs::set_permissions(root.join("skills"), PermissionsExt::from_mode(0o000)).unwrap();
-        std::fs::remove_file(root.join("settings.local.json")).unwrap();
+        // Moved aside rather than removed: a freed inode may be handed straight back to the
+        // replacement, which would then pass for the same file.
+        std::fs::rename(root.join("settings.local.json"), base.join("old-local")).unwrap();
         std::fs::write(root.join("settings.local.json"), "hooks").unwrap();
         std::fs::remove_file(root.join("settings.json")).unwrap();
         let mut found = settle(&root, &before, &files).unwrap();
@@ -309,7 +311,11 @@ mod tests {
             .unwrap()
             .filter_map(Result::ok)
             .collect();
-        assert_eq!(left.len(), 2, "nothing set aside is left: {left:?}");
+        assert_eq!(
+            left.len(),
+            3,
+            "only `.claude`, `secret` and `old-local`: {left:?}"
+        );
 
         // `.claude` itself swapped for a link to elsewhere.
         std::fs::remove_dir_all(&root).unwrap();
