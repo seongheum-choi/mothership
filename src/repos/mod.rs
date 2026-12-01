@@ -48,6 +48,8 @@ pub struct Repo {
     /// Shell commands by name that mothership runs for a session outside its sandbox: see
     /// [`crate::host`].
     pub commands: std::collections::BTreeMap<String, String>,
+    /// When to use each command that says so, for the session's system prompt.
+    pub command_whens: std::collections::BTreeMap<String, String>,
     /// `after_worktree_remove`: a shell command run in the main clone after one of the
     /// repository's worktrees is removed: see [`crate::host::after_worktree_remove`].
     pub after_worktree_remove: Option<String>,
@@ -78,6 +80,7 @@ impl Repo {
             git: true,
             models: ModelFields::default(),
             commands: std::collections::BTreeMap::new(),
+            command_whens: std::collections::BTreeMap::new(),
             after_worktree_remove: None,
             sandbox_image: None,
             sandbox_limits: Ok(SandboxLimits::default()),

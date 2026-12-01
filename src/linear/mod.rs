@@ -130,7 +130,10 @@ impl Surface for Linear {
         );
         system_prompt.push_str(&work_instructions(mode.as_ref(), &delivery));
         if app.cfg.agent.host_sandbox.is_some() {
-            system_prompt.extend(crate::host::commands_prompt(&repo.commands));
+            system_prompt.extend(crate::host::commands_prompt(
+                &repo.commands,
+                &repo.command_whens,
+            ));
             if repo.git {
                 system_prompt.push_str(&crate::host::git_prompt(&repo.base_branch));
             }
