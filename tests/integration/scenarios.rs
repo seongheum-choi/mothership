@@ -698,7 +698,8 @@ async fn linear_closed_issue_cleans_up_its_worktree(ctx: Ctx) -> Result<()> {
 }
 
 /// Closing issues keeps a worktree another issue's open session works in, a repository
-/// without git, and a worktree with uncommitted changes, while an unused one still goes.
+/// without git, and a worktree with uncommitted changes, while an unused one still goes, and
+/// only it gets the repository's `after_worktree_remove`, in the main clone.
 async fn linear_closed_issue_keeps_worktrees_still_in_use(ctx: Ctx) -> Result<()> {
     let setup = Setup {
         repos: vec![("app", "o/app")],
@@ -707,6 +708,16 @@ async fn linear_closed_issue_keeps_worktrees_still_in_use(ctx: Ctx) -> Result<()
     };
     let h = Harness::start(&ctx, setup).await?;
     let worktrees = h.home.join(".mothership/worktrees");
+    let main = h.home.join("src/app");
+    std::fs::write(
+        h.home.join(".mothership/repos.json"),
+        json!([
+            {"name": "app", "path": main,
+             "after_worktree_remove": "echo \"$MOTHERSHIP_REMOVED_WORKTREE\" >> removed.log"},
+            {"name": "notes", "path": h.home.join("src/notes"), "git": false},
+        ])
+        .to_string(),
+    )?;
 
     let shared = issue(17, "[repo=app] Base.");
     let shared_dir = worked_on(&h, "s17", &shared).await?;
@@ -740,6 +751,12 @@ async fn linear_closed_issue_keeps_worktrees_still_in_use(ctx: Ctx) -> Result<()
         (!unused_dir.exists()).then_some(())
     })
     .await?;
+    let removed = main.join("removed.log");
+    let once = format!("{}\n", unused_dir.display());
+    eventually("after_worktree_remove to run", || {
+        (std::fs::read_to_string(&removed).ok()? == once).then_some(())
+    })
+    .await?;
     let sessions = eventually("the closed issues' sessions to be closed", || {
         let sessions = h.sessions().ok()?;
         ["s17", "s19", "s20", "s21"]
@@ -761,6 +778,10 @@ async fn linear_closed_issue_keeps_worktrees_still_in_use(ctx: Ctx) -> Result<()
         "{sessions}"
     );
     ensure!(std::fs::read_to_string(notes.join("note.md"))? == "kept");
+    ensure!(
+        std::fs::read_to_string(&removed)? == once,
+        "only the removed worktree"
+    );
     Ok(())
 }
 

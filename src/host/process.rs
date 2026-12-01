@@ -38,58 +38,74 @@ impl Host {
         args: &[String],
         input: Option<&str>,
     ) -> Result<Output, String> {
-        let tmp = run_dir.join("tmp");
-        std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
         let (sandbox, profile) = profile.split_first().ok_or("no sandbox to run in")?;
-        let mut child = Command::new(sandbox)
+        let mut command = Command::new(sandbox);
+        command
             .args(profile)
             .arg(program)
             .args(args)
             .current_dir(&self.cwd)
             .env_clear()
-            .envs(self.env.iter().cloned())
-            .env("TMPDIR", &tmp)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            // Not kill_on_drop: killing the root first would orphan its children before
-            // `Group` lists them.
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", self.sandbox))?;
-        let mut group = Group(child.id());
-        let stdout = tokio::spawn(keep_end(child.stdout.take()));
-        let stderr = tokio::spawn(keep_end(child.stderr.take()));
-        // Written alongside the wait, so a process that never reads it cannot outlast TIMEOUT.
-        let stdin = child.stdin.take();
-        let input = input.map(str::to_owned);
-        let writer = tokio::spawn(async move {
-            if let (Some(input), Some(mut stdin)) = (input, stdin) {
-                let _ = stdin.write_all(input.as_bytes()).await;
-            }
-        });
-        let waited = tokio::time::timeout(TIMEOUT, child.wait()).await;
-        writer.abort();
-        let Ok(status) = waited else {
-            stdout.abort();
-            stderr.abort();
-            return Err(format!(
-                "no answer within {} minutes",
-                TIMEOUT.as_secs() / 60
-            ));
-        };
-        let status = status.map_err(|e| e.to_string())?;
-        group.exited();
-        Ok(Output {
-            status,
-            stdout: drained(stdout).await,
-            stderr: drained(stderr).await,
-        })
+            .envs(self.env.iter().cloned());
+        run(command, run_dir, input, TIMEOUT).await
     }
+}
+
+/// Runs `command` with `TMPDIR` in `run_dir` and `input` on its stdin, in a process group of its
+/// own, until it exits or `timeout` passes; the group is killed either way.
+pub(super) async fn run(
+    mut command: Command,
+    run_dir: &Path,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let tmp = run_dir.join("tmp");
+    std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    let mut child = command
+        .env("TMPDIR", &tmp)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        // Not kill_on_drop: killing the root first would orphan its children before
+        // `Group` lists them.
+        .spawn()
+        .map_err(|e| {
+            let program = command.as_std().get_program().to_string_lossy();
+            format!("cannot start {program}: {e}")
+        })?;
+    let mut group = Group(child.id());
+    let stdout = tokio::spawn(keep_end(child.stdout.take()));
+    let stderr = tokio::spawn(keep_end(child.stderr.take()));
+    // Written alongside the wait, so a process that never reads it cannot outlast the timeout.
+    let stdin = child.stdin.take();
+    let input = input.map(str::to_owned);
+    let writer = tokio::spawn(async move {
+        if let (Some(input), Some(mut stdin)) = (input, stdin) {
+            let _ = stdin.write_all(input.as_bytes()).await;
+        }
+    });
+    let waited = tokio::time::timeout(timeout, child.wait()).await;
+    writer.abort();
+    let Ok(status) = waited else {
+        stdout.abort();
+        stderr.abort();
+        return Err(format!(
+            "no answer within {} minutes",
+            timeout.as_secs() / 60
+        ));
+    };
+    let status = status.map_err(|e| e.to_string())?;
+    group.exited();
+    Ok(Output {
+        status,
+        stdout: drained(stdout).await,
+        stderr: drained(stderr).await,
+    })
 }
 
 /// What `task` (a [`keep_end`]) read once its pipe closed, or by [`DRAIN`] when something

@@ -3,6 +3,7 @@
 
 mod disk;
 mod load;
+mod runs;
 mod select;
 
 pub use disk::origin_url;
@@ -47,6 +48,9 @@ pub struct Repo {
     /// Shell commands by name that mothership runs for a session outside its sandbox: see
     /// [`crate::host`].
     pub commands: std::collections::BTreeMap<String, String>,
+    /// `after_worktree_remove`: a shell command run in the main clone after one of the
+    /// repository's worktrees is removed: see [`crate::host::after_worktree_remove`].
+    pub after_worktree_remove: Option<String>,
     /// `sandbox_image`: the image a `sandbox` host run starts its container from; without it
     /// the repository's `sandbox` requests are refused.
     pub sandbox_image: Option<String>,
@@ -74,6 +78,7 @@ impl Repo {
             git: true,
             models: ModelFields::default(),
             commands: std::collections::BTreeMap::new(),
+            after_worktree_remove: None,
             sandbox_image: None,
             sandbox_limits: Ok(SandboxLimits::default()),
             review: None,
