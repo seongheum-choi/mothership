@@ -3,7 +3,7 @@
 use crate::{
     fake::{
         BACKGROUND, BACKGROUND_DONE, BACKGROUND_HANG, CLAUDE_LIMIT, CODEX_RELEASE, CODEX_SCRIPT,
-        HANG, HOLD, HOST_COMMAND, HOST_RUN, PROGRESS, PROGRESS_LINE, RELEASE,
+        HANG, HOLD, HOST_COMMAND, HOST_GIT, HOST_RUN, PROGRESS, PROGRESS_LINE, RELEASE,
     },
     harness::{
         Ctx, Harness, Setup, ZULIP_TOKEN, create_repo, eventually, eventually_within, exited, git,
@@ -36,6 +36,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     host_run_answers_a_codex_request,
     host_run_dies_with_the_turn,
     host_run_runs_a_repository_command,
+    host_run_rebases_onto_a_changed_claude_dir,
     linear_mention_leaves_the_issue_state_alone,
     linear_mode_from_labels_shapes_the_agent,
     linear_mode_conflict_or_broken_file_holds_the_turn,
@@ -2416,6 +2417,64 @@ async fn host_run_dies_with_the_turn(ctx: Ctx) -> Result<()> {
     let response = h.activity("s31", "response", 1).await?;
     ensure!(body(&response) == "Stopped.", "{response}");
     exited(codex["pid"].as_u64().unwrap_or_default()).await
+}
+
+/// A `git` rebase brings in the `.claude/` the default branch changed, which neither the agent's
+/// sandbox nor any other run may write, and the system prompt says how to ask for one.
+async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let upstream = h.home.join("upstream");
+    let settings = |dir: &std::path::Path, text: &str| -> Result<()> {
+        std::fs::create_dir_all(dir.join(".claude"))?;
+        std::fs::write(dir.join(".claude/settings.json"), text)?;
+        git(dir, &["add", "."])?;
+        git(dir, &["commit", "-qm", text])?;
+        Ok(())
+    };
+    git(&h.home, &["init", "-q", "-b", "main", "upstream"])?;
+    settings(&upstream, "v1")?;
+    let clone = h.home.join("src/app");
+    git(
+        &clone,
+        &["remote", "set-url", "origin", &upstream.to_string_lossy()],
+    )?;
+    // The rebase commits as whoever the clone's own config names.
+    git(&clone, &["config", "user.name", "Test"])?;
+    git(&clone, &["config", "user.email", "test@example.com"])?;
+    let issue = issue(33, "Restack it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s33", &issue, "Start.")).await? == 200);
+    h.activity("s33", "response", 1).await?;
+
+    let worktree = h.home.join(".mothership/worktrees/SH-33");
+    std::fs::write(worktree.join("work.txt"), "work")?;
+    git(&worktree, &["add", "work.txt"])?;
+    git(&worktree, &["commit", "-qm", "work"])?;
+    settings(&upstream, "v2")?;
+    let prompt = format!("restack {HOST_GIT}");
+    ensure!(h.linear(prompted("s33", &issue, &prompt)).await? == 200);
+    let response = h
+        .activity_within(HOST_RUN_PATIENCE, "s33", "response", 2)
+        .await?;
+    let answer: Value = serde_json::from_str(
+        body(&response)
+            .strip_prefix("Host: ")
+            .context("a host answer")?,
+    )?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(std::fs::read_to_string(worktree.join(".claude/settings.json"))? == "v2");
+    let log = git(&worktree, &["log", "--format=%s"])?;
+    ensure!(log == "work\nv2\nv1", "{log}");
+    let sandbox = h.calls("sandbox-exec");
+    let profile = sandbox[0]["profile"].as_str().unwrap_or_default();
+    ensure!(profile.ends_with("/.claude\"))\n"), "{profile}");
+    let args = argv(&h.prompt_with(&prompt).await?);
+    let system_prompt = flag(&args, "--append-system-prompt")?;
+    ensure!(
+        system_prompt.contains("`{\"kind\": \"git\", \"op\": \"rebase\"}`"),
+        "{system_prompt}"
+    );
+    Ok(())
 }
 
 /// A command the repository names in `repos.json` runs in the worktree when the session asks,

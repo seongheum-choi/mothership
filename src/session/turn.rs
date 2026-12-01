@@ -182,6 +182,7 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         commands: launch.commands.clone(),
         sandbox_image: launch.sandbox_image.clone(),
         sandbox_limits: launch.sandbox_limits.clone(),
+        git: launch.git.clone(),
         container_runtime: Arc::clone(&app.container_runtime),
         codex: app
             .codex_bin()

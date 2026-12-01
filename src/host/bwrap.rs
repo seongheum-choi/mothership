@@ -118,6 +118,20 @@ pub fn args(
     args
 }
 
+/// Binds the workspace's `.claude` writable over its read-only mount, last so it lands on
+/// top; nothing when it is not a directory, since the mount would follow a link. A missing one
+/// has no read-only mount to lift.
+pub(super) fn reopen(args: &mut Vec<String>, workspace: &Path) {
+    let Some(dir) = resolve(workspace).map(|w| w.join(".claude")) else {
+        return;
+    };
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        let p = dir.to_string_lossy().into_owned();
+        let at = args.iter().rposition(|a| a == "--").unwrap_or(args.len());
+        args.splice(at..at, ["--bind".to_string(), p.clone(), p]);
+    }
+}
+
 /// The path rules of one session, resolved.
 struct Rules {
     hidden: Vec<PathBuf>,

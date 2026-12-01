@@ -23,6 +23,8 @@ pub const PROGRESS_LINE: &str = "Phase 1 of 2";
 pub const HOST_RUN: &str = "[host-run]";
 /// Like [`HOST_RUN`], for the repository command named `setup`.
 pub const HOST_COMMAND: &str = "[host-command]";
+/// Like [`HOST_RUN`], for a `git` rebase.
+pub const HOST_GIT: &str = "[host-git]";
 
 /// A prompt containing this starts a background task, the way an `Agent` or background `Bash`
 /// call does, and ends the turn while it runs. The task finishes shortly after; if input is still
@@ -129,6 +131,8 @@ pub fn claude() -> ExitCode {
         let result = if text.contains(BACKGROUND) || text.contains(BACKGROUND_HANG) {
             background(&mut out, pid, text.contains(BACKGROUND));
             "Started in the background.".to_string()
+        } else if text.contains(HOST_GIT) {
+            host_run(&json!({"kind": "git", "op": "rebase"}))
         } else if text.contains(HOST_COMMAND) {
             host_run(&json!({"kind": "command", "name": "setup"}))
         } else if text.contains(HOST_RUN) {

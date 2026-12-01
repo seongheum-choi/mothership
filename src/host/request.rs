@@ -17,6 +17,8 @@ pub enum Request {
     Command(String),
     /// A command in a disposable container: see [`super::container`].
     Sandbox(super::sandbox::SandboxRun),
+    /// A rebase or reset that may change `.claude/`: see [`super::git`].
+    Git(super::git::Op),
 }
 
 /// A Codex run: the prompt it gets on stdin, and what shapes its final message.
@@ -31,7 +33,8 @@ pub struct CodexRun {
 }
 
 /// `{"kind": "codex", "prompt": …, "schema"?: {…}, "effort"?: …, "model"?: …}` or
-/// `{"kind": "command", "name": …}`, or a `sandbox` request (see [`super::sandbox::parse`]).
+/// `{"kind": "command", "name": …}`, a `sandbox` request (see [`super::sandbox::parse`]) or a
+/// `git` one (see [`super::git::parse`]).
 pub fn parse(text: &str, sandbox: &Result<Limits, String>) -> Result<Request, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
     match value["kind"].as_str() {
@@ -46,7 +49,8 @@ pub fn parse(text: &str, sandbox: &Result<Limits, String>) -> Result<Request, St
             })?;
             super::sandbox::parse(&value, ceiling).map(Request::Sandbox)
         }
-        _ => Err("`kind` must be \"codex\", \"command\" or \"sandbox\"".into()),
+        Some("git") => super::git::parse(&value).map(Request::Git),
+        _ => Err("`kind` must be \"codex\", \"command\", \"sandbox\" or \"git\"".into()),
     }
 }
 

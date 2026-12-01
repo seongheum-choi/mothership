@@ -92,6 +92,8 @@ pub struct Launch {
     pub sandbox_image: Option<String>,
     /// The repository's `sandbox_limits`, or why its `sandbox` runs are refused.
     pub sandbox_limits: Result<crate::host::limits::Limits, String>,
+    /// The repository the workspace is a worktree of, for its `git` runs.
+    pub git: Option<crate::host::GitRepo>,
     pub env: Vec<(String, String)>,
 }
 
