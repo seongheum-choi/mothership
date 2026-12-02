@@ -16,6 +16,7 @@ mod git;
 mod git_run;
 mod git_state;
 pub mod limits;
+mod mise;
 mod process;
 mod rebuild;
 mod request;
@@ -31,6 +32,7 @@ pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
 pub use git::{GitRepo, prompt as git_prompt};
 pub use git_state::{GitRuns, broken_marker, refuse_broken};
+pub use mise::MiseInstall;
 pub use runtime::Runtime;
 pub use sandbox::prompt as sandbox_prompt;
 pub use watch::{Watch, watch};
@@ -90,6 +92,8 @@ pub struct Host {
     pub container_runtime: Arc<Runtime>,
     /// The session's `git` runs.
     pub git: GitRuns,
+    /// The repository's `mise_install`, started by each `git` run's fetch of the default branch.
+    pub mise: Option<MiseInstall>,
 }
 
 /// Paths a Codex run reads besides the session's: Codex's home (its login and config) and

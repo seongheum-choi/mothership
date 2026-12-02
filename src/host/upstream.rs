@@ -134,6 +134,19 @@ impl Upstream {
         Ok((id, tree))
     }
 
+    /// The file `name` at the top of `commit`: `None` when there is none or it is not a plain
+    /// file, such as a link.
+    pub async fn top_file(&self, commit: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let listed = self.run(&["ls-tree", "-z", commit, "--", name]).await?;
+        let Some((mode, oid, _)) = records(&listed)?.into_iter().next() else {
+            return Ok(None);
+        };
+        if !matches!(mode, "100644" | "100755") {
+            return Ok(None);
+        }
+        self.run(&["cat-file", "blob", oid]).await.map(Some)
+    }
+
     fn git(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
         cmd.arg("--git-dir").arg(&self.repo).args(args);

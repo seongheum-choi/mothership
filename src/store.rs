@@ -150,6 +150,10 @@ pub struct State {
     /// The GitHub App user token agents get as `GH_TOKEN`, from the device flow login.
     #[serde(default)]
     pub github_user: Option<UserTokens>,
+    /// By repository name, the hash of the default branch's mise config last installed for
+    /// `mise_install`.
+    #[serde(default)]
+    pub mise_installed: HashMap<String, String>,
 }
 
 pub struct Store {

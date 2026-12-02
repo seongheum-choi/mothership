@@ -60,6 +60,9 @@ pub struct Repo {
     pub sandbox_limits: Result<SandboxLimits, String>,
     /// `review_backend`: where finished work goes, in place of `REVIEW_BACKEND`.
     pub review: Option<ReviewBackend>,
+    /// `mise_install`: install the tools the default branch's mise config pins whenever
+    /// mothership fetches it: see [`crate::host::MiseInstall`].
+    pub mise_install: bool,
 }
 
 impl Repo {
@@ -85,6 +88,7 @@ impl Repo {
             sandbox_image: None,
             sandbox_limits: Ok(SandboxLimits::default()),
             review: None,
+            mise_install: false,
         }
     }
 

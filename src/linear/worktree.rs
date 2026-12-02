@@ -3,14 +3,17 @@
 use super::Linear;
 use crate::{app::App, repos::Repo, store::SessionRec, worktree};
 use anyhow::Result;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 impl Linear {
     /// The issue's worktree of a git repository and the branch it is on, created on the
     /// first turn and remembered after that.
     pub(super) async fn worktree(
         &self,
-        app: &App,
+        app: &Arc<App>,
         key: &str,
         rec: &SessionRec,
         repo: &Repo,
@@ -40,6 +43,9 @@ impl Linear {
         let git_env = crate::gerrit::git_env(app.cfg.gerrit.as_ref());
         let workspace =
             worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &git_env).await?;
+        if let Some(mise) = crate::host::MiseInstall::of(app, repo) {
+            mise.start();
+        }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);
         app.store.update(|s| {
             if let Some(r) = s.sessions.get_mut(key) {

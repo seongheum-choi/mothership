@@ -220,6 +220,7 @@ mod tests {
             sandbox_limits: Ok(CEILING),
             container_runtime: Arc::new(Runtime::new(runtime.into(), None, None, Duration::ZERO)),
             git: crate::host::GitRuns::new(None, PathBuf::new()),
+            mise: None,
         }
     }
 
