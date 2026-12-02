@@ -39,12 +39,15 @@ async fn gerrit_reply(h: &Harness, args: &[&str], body: &str) -> Result<i32> {
         .stdin(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    child
-        .stdin
-        .take()
-        .context("piped stdin")?
+    let written = (child.stdin.take().context("piped stdin")?)
         .write_all(body.as_bytes())
-        .await?;
+        .await;
+    // A usage error exits before reading stdin; the exit code is what the scenario checks.
+    if let Err(e) = written
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(e.into());
+    }
     Ok(child.wait().await?.code().unwrap_or(-1))
 }
 
