@@ -64,6 +64,8 @@ pub struct Config {
 pub struct AgentConfig {
     pub claude_bin: String,
     pub codex_bin: String,
+    /// `MISE_BIN`: the mise that installs a repository's tools for `mise_install`.
+    pub mise_bin: String,
     /// Permission mode for chat sessions; issue sessions always bypass prompts.
     pub chat_permission_mode: String,
     /// `AGENT_START_TIMEOUT`: how long an agent may run without announcing its session
@@ -136,6 +138,7 @@ impl Config {
             agent: AgentConfig {
                 claude_bin: vars.get("CLAUDE_BIN").unwrap_or_else(|| "claude".into()),
                 codex_bin: vars.get("CODEX_BIN").unwrap_or_else(|| "codex".into()),
+                mise_bin: vars.get("MISE_BIN").unwrap_or_else(|| "mise".into()),
                 chat_permission_mode: vars
                     .get("CHAT_PERMISSION_MODE")
                     .unwrap_or_else(|| "auto".into()),

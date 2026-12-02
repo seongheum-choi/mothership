@@ -123,6 +123,9 @@ impl Host {
         let url = clone::origin(&clone_git, &self.env).await?;
         let up = Upstream::open(&self.run_root, &url, &repo.base, &self.env).await?;
         let base = up.commit(&format!("refs/heads/{}", repo.base)).await?;
+        if let Some(mise) = &self.mise {
+            mise.start();
+        }
         let (base_id, base_files) = up.claude(&base).await?;
         let (branch, target, files, same) = match op {
             Op::Rebase => (repo.base.clone(), base.clone(), base_files, true),

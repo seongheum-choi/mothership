@@ -46,6 +46,8 @@ struct Entry {
     review_backend: Option<ReviewBackend>,
     #[serde(default = "default_git")]
     git: bool,
+    #[serde(default)]
+    mise_install: bool,
 }
 
 fn default_git() -> bool {
@@ -130,6 +132,9 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
         if !entry.git && entry.base_branch.is_some() {
             bail!("repo {name:?} has a base_branch but \"git\": false; remove one of them");
         }
+        if !entry.git && entry.mise_install {
+            bail!("repo {name:?} has mise_install but \"git\": false; remove one of them");
+        }
         let path = resolve("path", &entry.path)?;
         prompt_files.push(
             entry
@@ -158,6 +163,7 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
                 .map(|p| resolve("mcp_configs", p))
                 .collect::<Result<_>>()?,
             git: entry.git,
+            mise_install: entry.mise_install,
             review: entry.review_backend,
             commands,
             command_whens,
@@ -221,7 +227,7 @@ mod tests {
                  "push": {"command": "scripts/push.sh", "when": "Instead of git push"},
                  "db": {"command": "scripts/db.sh"}},
                  "after_worktree_remove": "scripts/db.sh prune",
-                 "sandbox_image": "mothership-sandbox/app:1"},
+                 "sandbox_image": "mothership-sandbox/app:1", "mise_install": true},
                 {"name": "lib", "path": "/src/lib/", "base_branch": "trunk"},
                 {"name": "notes", "path": "~/notes", "git": false}]"#,
             &home(),
@@ -248,6 +254,8 @@ mod tests {
             Some("mothership-sandbox/app:1")
         );
         assert_eq!(repos[1].sandbox_image, None);
+        assert!(repos[0].mise_install);
+        assert!(!repos[1].mise_install, "off by default");
         assert_eq!(repos[1].path, PathBuf::from("/src/lib"));
         assert_eq!(repos[1].base_branch, "trunk");
         assert_eq!(repos[2].path, PathBuf::from("/Users/me/notes"));
@@ -453,6 +461,10 @@ mod tests {
         assert!(
             error(r#"[{"name": "a", "path": "/a", "git": false, "base_branch": "dev"}]"#)
                 .contains("base_branch")
+        );
+        assert!(
+            error(r#"[{"name": "a", "path": "/a", "git": false, "mise_install": true}]"#)
+                .contains("mise_install")
         );
         assert!(
             error(r#"[{"name": "a", "path": "/a"}, {"name": "b", "path": "/a/"}]"#)
