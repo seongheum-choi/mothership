@@ -3,10 +3,9 @@
 use super::Repo;
 use super::disk::{check_on_disk, no_overlap};
 use super::select::same;
-use crate::agent::Runner;
-use crate::config::{ModelFields, check_effort};
 use crate::directive::valid_name;
-use crate::review::ReviewBackend;
+use crate::shared::ReviewBackend;
+use crate::shared::{ModelFields, Runner, check_effort};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -34,7 +33,7 @@ struct Entry {
     commands: BTreeMap<String, super::runs::Command>,
     after_worktree_remove: Option<String>,
     sandbox_image: Option<String>,
-    /// Checked by [`crate::host::limits::ceiling`]; a bad one refuses only sandbox runs.
+    /// Checked by [`crate::shared::limits::ceiling`]; a bad one refuses only sandbox runs.
     #[serde(default)]
     sandbox_limits: serde_json::Value,
     /// `claude` or `codex`; serde names any other value.
@@ -169,7 +168,7 @@ pub(super) fn parse(text: &str, user_home: &Path) -> Result<(Vec<Repo>, Vec<Opti
             command_whens,
             after_worktree_remove: entry.after_worktree_remove,
             sandbox_image: entry.sandbox_image,
-            sandbox_limits: crate::host::limits::ceiling(&entry.sandbox_limits),
+            sandbox_limits: crate::shared::limits::ceiling(&entry.sandbox_limits),
             name,
             models,
         });
@@ -309,7 +308,7 @@ mod tests {
             &home(),
         )
         .unwrap();
-        let ceiling = crate::host::limits::ceiling(&serde_json::Value::Null).unwrap();
+        let ceiling = crate::shared::limits::ceiling(&serde_json::Value::Null).unwrap();
         assert_eq!(repos[0].sandbox_limits.as_ref().unwrap().memory_mb, 8192);
         assert!(
             (repos[1].sandbox_limits.as_ref().unwrap_err()).contains("sandbox_limits.disk_mb"),

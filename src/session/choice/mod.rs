@@ -11,9 +11,10 @@ pub use directives::record;
 
 use super::Outcome;
 use crate::{
-    agent::{Models, Runner, limit},
+    agent::{Models, limit},
     app::App,
-    config::{ModelDefaults, ModelFields, efforts},
+    config::ModelDefaults,
+    shared::{ModelFields, Runner, efforts},
     store::{Launched, SessionRec},
 };
 use scope::{Source, candidates, from_label, from_message, label_value, pick, pick_optional, say};

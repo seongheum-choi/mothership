@@ -1,7 +1,7 @@
 //! Durable state: Linear OAuth tokens, the GitHub App user token and per-session bookkeeping,
 //! in `<home>/state.json`.
 
-use crate::{agent::Runner, github::UserTokens};
+use crate::shared::{Runner, Tokens, UserTokens};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
@@ -11,12 +11,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-
-#[derive(Serialize, Deserialize, Default, Clone)]
-pub struct Tokens {
-    pub access_token: String,
-    pub refresh_token: String,
-}
 
 /// One conversation: a Linear agent session or a Zulip thread.
 #[derive(Serialize, Deserialize, Default, Clone)]

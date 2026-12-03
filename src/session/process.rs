@@ -8,7 +8,8 @@ use super::{
     relay::{ProgressTail, Relay},
     turn::Turn,
 };
-use crate::agent::{Agent, Event, Launch, Runner, limit};
+use crate::agent::{Agent, Event, Launch, limit};
+use crate::shared::Runner;
 use anyhow::{Result, bail};
 use std::time::Duration;
 use tokio::sync::mpsc;

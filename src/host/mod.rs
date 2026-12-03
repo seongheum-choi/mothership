@@ -15,7 +15,6 @@ mod container;
 mod git;
 mod git_run;
 mod git_state;
-pub mod limits;
 mod mise;
 mod process;
 mod rebuild;
@@ -30,7 +29,7 @@ mod watch;
 pub use after_remove::after_worktree_remove;
 pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
-pub use git::{GitRepo, prompt as git_prompt};
+pub use git::prompt as git_prompt;
 pub use git_state::{GitRuns, broken_marker, refuse_broken};
 pub use mise::MiseInstall;
 pub use runtime::Runtime;
@@ -87,7 +86,7 @@ pub struct Host {
     pub sandbox_image: Option<String>,
     /// The repository's `sandbox_limits`, the most a `sandbox` run may ask for; an error
     /// refuses them.
-    pub sandbox_limits: Result<limits::Limits, String>,
+    pub sandbox_limits: Result<crate::shared::limits::Limits, String>,
     /// `CONTAINER_RUNTIME`, which starts `sandbox` runs' containers, shared by every session.
     pub container_runtime: Arc<Runtime>,
     /// The session's `git` runs.

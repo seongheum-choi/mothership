@@ -39,13 +39,6 @@ impl Op {
     }
 }
 
-/// The repository a session's worktree was cut from: its main clone and default branch.
-#[derive(Debug, Clone)]
-pub struct GitRepo {
-    pub clone: PathBuf,
-    pub base: String,
-}
-
 /// `{"kind": "git", "op": "rebase" | "reset"}`.
 pub fn parse(value: &Value) -> Result<Op, String> {
     match value["op"].as_str() {

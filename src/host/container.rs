@@ -185,10 +185,8 @@ impl Drop for Container {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::{
-        CodexHome, Runtime,
-        limits::{CEILING, Limits},
-    };
+    use crate::host::{CodexHome, Runtime};
+    use crate::shared::limits::{CEILING, Limits};
     use std::{path::PathBuf, sync::Arc};
 
     /// A session's runs directory and a workspace with a file in it, for a repository with

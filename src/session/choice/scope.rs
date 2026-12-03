@@ -2,7 +2,7 @@
 //! that is set, and the line that names the values and their sources.
 
 use super::{Scopes, labels};
-use crate::config::ModelFields;
+use crate::shared::ModelFields;
 
 /// Where one field's value came from.
 #[derive(Clone, Copy, Debug, PartialEq)]

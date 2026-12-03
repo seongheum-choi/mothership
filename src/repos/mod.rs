@@ -10,9 +10,7 @@ pub use disk::origin_url;
 pub use load::load;
 pub use select::{IssueFacts, Ref, select};
 
-use crate::config::ModelFields;
-use crate::host::limits::Limits as SandboxLimits;
-use crate::review::ReviewBackend;
+use crate::shared::{ModelFields, ReviewBackend, limits::Limits as SandboxLimits};
 use select::same;
 use std::path::{Path, PathBuf};
 

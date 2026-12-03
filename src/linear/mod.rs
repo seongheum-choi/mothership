@@ -156,7 +156,7 @@ impl Surface for Linear {
             commands: repo.commands.clone(),
             sandbox_image: repo.sandbox_image.clone(),
             sandbox_limits: repo.sandbox_limits.clone(),
-            git: repo.git.then(|| crate::host::GitRepo {
+            git: repo.git.then(|| crate::shared::GitRepo {
                 clone: repo.path.clone(),
                 base: repo.base_branch.clone(),
             }),

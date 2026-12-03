@@ -18,7 +18,7 @@ mod route;
 pub mod user_token;
 
 pub use device::start as start_login;
-pub use user_token::{UserToken, UserTokens};
+pub use user_token::UserToken;
 
 use crate::{app::App, repos::Repo, review::intake::Budget};
 use anyhow::{Context, Result, bail};

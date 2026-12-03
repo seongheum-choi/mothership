@@ -2,7 +2,7 @@
 //! set).
 
 use super::vars::Vars;
-use crate::store::Tokens;
+use crate::shared::Tokens;
 use anyhow::{Result, bail};
 
 pub struct LinearConfig {

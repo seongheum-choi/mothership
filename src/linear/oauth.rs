@@ -2,10 +2,7 @@
 //! tokens once their workspace is the one this instance serves.
 
 use super::{Linear, api};
-use crate::{
-    app::App,
-    store::{Tokens, random_hex},
-};
+use crate::{app::App, shared::Tokens, store::random_hex};
 use anyhow::Result;
 use axum::{
     extract::{Query, State},
