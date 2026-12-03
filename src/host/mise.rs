@@ -86,7 +86,9 @@ impl MiseInstall {
         let (app, repo) = (&self.app, &self.repo);
         // mothership's own environment, never `AGENT_ENV`: this is the operator's install.
         let env: Vec<_> = (std::env::vars())
-            .chain(crate::gerrit::git_env(app.cfg.gerrit.as_ref()))
+            .chain(crate::config::git_credentials::git_env(
+                app.cfg.gerrit.as_ref(),
+            ))
             .collect();
         let root = super::run_root(&app.cfg.home);
         let files = configs(&repo.path, &repo.base_branch, &root, &env).await?;

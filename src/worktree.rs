@@ -10,7 +10,7 @@ use tokio::process::Command;
 /// because git refuses a second one. A branch that exists locally or on origin is continued.
 /// A new branch starts from `origin/<base>` with no upstream, so a bare `git push` can never
 /// target the base branch. The fetch from origin runs with `fetch_env` added, such as the
-/// credentials of [`crate::gerrit::git_env`].
+/// credentials of [`crate::config::git_credentials::git_env`].
 pub async fn ensure(
     repo: &Path,
     dir: &Path,
@@ -390,7 +390,7 @@ mod tests {
             mention: "acme-bot".into(),
         };
         let mut env = base.clone();
-        env.extend(crate::gerrit::git_env(Some(&gerrit)));
+        env.extend(crate::config::git_credentials::git_env(Some(&gerrit)));
         let fresh = ensure(&clone, &tmp.join("A-2"), "a-2", "main", &env)
             .await
             .expect("cut from origin");
