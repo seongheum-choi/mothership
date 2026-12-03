@@ -1,6 +1,7 @@
 //! Settings, read from the process environment and `<home>/.env` (the environment wins), and
 //! the repository list, runner and model defaults that are reloaded while running (`reload.rs`).
 
+pub mod git_credentials;
 mod model;
 mod reload;
 mod surfaces;

@@ -12,6 +12,7 @@ mod github;
 mod host;
 mod linear;
 mod modes;
+mod process_tree;
 mod repos;
 mod review;
 mod sandbox;

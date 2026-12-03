@@ -86,7 +86,7 @@ impl App {
     /// Environment every agent process gets: the `MOTHERSHIP_*` markers so hooks and skills know
     /// where they run, plus the `AGENT_ENV` keys resolved from the environment or `<home>/.env`.
     /// With GitHub feedback or Gerrit on, `gh-reply` and `gerrit-reply` come first on `PATH`;
-    /// with Gerrit on, its URL and credentials are added (see [`crate::gerrit::agent_env`]).
+    /// with Gerrit on, its URL and credentials are added (see [`crate::config::git_credentials::agent_env`]).
     pub fn agent_env(&self, surface: &str) -> Vec<(String, String)> {
         let mut env = vec![
             ("MOTHERSHIP_AGENT".into(), self.cfg.agent_name.clone()),
@@ -94,7 +94,11 @@ impl App {
         ];
         env.extend(self.cfg.agent_env.iter().cloned());
         if let Some(cfg) = &self.cfg.gerrit {
-            crate::gerrit::agent_env(cfg, &mut env, std::env::var("GIT_CONFIG_COUNT").ok());
+            crate::config::git_credentials::agent_env(
+                cfg,
+                &mut env,
+                std::env::var("GIT_CONFIG_COUNT").ok(),
+            );
         }
         let bin_dirs = self.bin_dirs();
         if !bin_dirs.is_empty() {

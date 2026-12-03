@@ -157,40 +157,15 @@ impl Agent {
         })
     }
 
-    /// Kills the agent and everything it started: see [`kill_tree`].
+    /// Kills the agent and everything it started: see [`crate::process_tree::kill`].
     pub async fn kill(&mut self) {
         if let Some(root) = self.child.id() {
-            let _ = tokio::task::spawn_blocking(move || kill_tree(root)).await;
+            let _ = tokio::task::spawn_blocking(move || crate::process_tree::kill(root)).await;
         }
         let _ = self.child.kill().await;
     }
 
     pub async fn wait(&mut self) -> Result<std::process::ExitStatus> {
         Ok(self.child.wait().await?)
-    }
-}
-
-/// Kills `root` and everything it started. Agents run shell commands in their own process
-/// groups, so the tree is walked by parent: each process is frozen (SIGSTOP) while its children
-/// are listed, so it cannot fork past the sweep, and killed right after. One shell does all three,
-/// so a process is never left frozen, even when mothership dies in the middle of the sweep.
-pub fn kill_tree(root: u32) {
-    const FREEZE_LIST_KILL: &str = r#"kill -STOP "$1"; pgrep -P "$1"; kill -KILL "$1""#;
-    let mut tree = vec![root.to_string()];
-    let mut next = 0;
-    while let Some(pid) = tree.get(next).cloned() {
-        let out = std::process::Command::new("sh")
-            .args(["-c", FREEZE_LIST_KILL, "sh", &pid])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
-        if let Ok(out) = out {
-            tree.extend(
-                String::from_utf8_lossy(&out.stdout)
-                    .split_whitespace()
-                    .map(String::from),
-            );
-        }
-        next += 1;
     }
 }
