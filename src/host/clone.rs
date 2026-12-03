@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn takes_only_plain_branch_names() {
-        for good in ["main", "sh-415", "nate/sh-415.2", "a_b"] {
+        for good in ["main", "sh-415", "alice/sh-415.2", "a_b"] {
             assert!(branch_name(good), "{good}");
         }
         for bad in [

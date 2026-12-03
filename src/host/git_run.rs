@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(argv, ["--"]);
     }
 
-    /// What the review of SH-415 found a run could start, set up in a repository's own config,
+    /// What a review found a run could start, set up in a repository's own config,
     /// its hooks and its attributes: the second run starts none of it.
     #[tokio::test]
     async fn the_local_run_starts_nothing_the_repository_configures() {
