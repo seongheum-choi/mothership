@@ -2,10 +2,9 @@
 //! so the turns that start after the message run with them.
 
 use crate::{
-    agent::Runner,
     app::App,
-    config::EFFORTS,
     directive,
+    shared::{EFFORTS, Runner},
     store::{Replaced, SessionRec},
 };
 

@@ -3,7 +3,7 @@
 
 mod frontmatter;
 
-use crate::config::ModelFields;
+use crate::shared::ModelFields;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 

@@ -2,7 +2,7 @@
 //! when its session starts. A label that cannot be used is logged and left unset, so a
 //! labelling mistake never stops a session.
 
-use crate::{agent::Runner, config::check_effort};
+use crate::shared::{Runner, check_effort};
 
 /// The labels, as written, that set the session's runner, model and effort.
 #[derive(Clone, Debug, Default, PartialEq)]

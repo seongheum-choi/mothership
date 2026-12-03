@@ -1,8 +1,7 @@
 //! What a session asks mothership to run: the request files in its `runs/` directory and
 //! their answers next to them.
 
-use super::limits::Limits;
-use crate::{agent::Runner, config::efforts};
+use crate::shared::{Runner, efforts, limits::Limits};
 use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},

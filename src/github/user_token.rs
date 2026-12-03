@@ -3,25 +3,15 @@
 //! included). Refreshed before a turn when it is close to expiring; without one, agents keep
 //! the `GH_TOKEN` of `AGENT_ENV`.
 
-use crate::{app::App, config::GitHubAppConfig, store::now_secs};
+use crate::{app::App, config::GitHubAppConfig, shared::UserTokens, store::now_secs};
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 
 const OAUTH_URL: &str = "https://github.com";
 
 /// A turn gets a token good for at least this long: refreshed once less than this remains of
 /// its 8 hours, so turns with long background work keep a working `gh`.
 const REFRESH_MARGIN: u64 = 4 * 3600;
-
-/// What `state.json` keeps of the login. Expiry times are Unix seconds; `None` never expires
-/// (an app with token expiration turned off).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct UserTokens {
-    pub access_token: String,
-    pub expires_at: Option<u64>,
-    #[serde(default)]
-    pub refresh_token: String,
-}
 
 impl UserTokens {
     fn needs_refresh(&self, now: u64) -> bool {

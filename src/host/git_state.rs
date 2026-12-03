@@ -2,7 +2,8 @@
 //! before the next and at the turn's end, the signal that stops the turn when `.claude` cannot
 //! be rebuilt, and the marker that refuses the workspace's later turns until a person clears it.
 
-use super::{claude_dir, git::GitRepo};
+use super::claude_dir;
+use crate::shared::GitRepo;
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},

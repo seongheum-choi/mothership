@@ -9,7 +9,7 @@ pub use agent::Place;
 pub use tmp::TmpRoot;
 
 use crate::{
-    agent::{Runner, limit},
+    agent::limit,
     config::{Config, Live, ModelDefaults},
     gerrit::Gerrit,
     github::{GitHub, UserToken},
@@ -17,6 +17,7 @@ use crate::{
     repos::Repo,
     review::warn_without_gerrit,
     session::Registry,
+    shared::Runner,
     store::Store,
     zulip::Zulip,
 };

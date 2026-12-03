@@ -5,7 +5,7 @@ use super::{
     Linear,
     pin::{VIEWER_ORGANIZATION, Workspace},
 };
-use crate::{app::App, store::Tokens};
+use crate::{app::App, shared::Tokens};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};

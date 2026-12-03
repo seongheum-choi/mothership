@@ -17,6 +17,7 @@ mod review;
 mod sandbox;
 mod session;
 mod sessions;
+mod shared;
 mod signature;
 mod store;
 mod tunnel;

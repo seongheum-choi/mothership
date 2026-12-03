@@ -6,14 +6,18 @@ mod reload;
 mod surfaces;
 mod vars;
 
-pub use model::{EFFORTS, ModelDefaults, ModelFields, check_effort, efforts};
+pub use model::ModelDefaults;
 pub use reload::Live;
 pub use surfaces::{
     GerritConfig, GitHubAppConfig, GitHubConfig, LinearConfig, ZulipConfig, trusts,
 };
 pub use vars::last_value;
 
-use crate::{review::ReviewBackend, sandbox, store::Tokens, tunnel::Tunnel};
+use crate::{
+    sandbox,
+    shared::{ReviewBackend, Tokens},
+    tunnel::Tunnel,
+};
 use anyhow::{Context, Result};
 use std::{
     path::{Path, PathBuf},

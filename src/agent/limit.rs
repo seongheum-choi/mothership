@@ -2,7 +2,7 @@
 //! instead, unless a message chose the runner, and the first turn after it resets goes back to
 //! Claude Code.
 
-use super::Runner;
+use crate::shared::Runner;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

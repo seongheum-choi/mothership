@@ -2,7 +2,7 @@
 //! the subset of YAML they need, with comments, quotes and a byte order mark.
 
 use super::Mode;
-use crate::config::check_effort;
+use crate::shared::check_effort;
 use anyhow::{Result, anyhow, bail};
 
 /// Permission modes Claude Code accepts for `--permission-mode`.
@@ -217,7 +217,7 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{agent::Runner, config::ModelFields};
+    use crate::shared::{ModelFields, Runner};
 
     #[test]
     fn parses_frontmatter_and_body() {
@@ -316,7 +316,7 @@ mod tests {
             err("---\neffort: turbo\n---\n"),
             format!(
                 "frontmatter line 1: `turbo` is not an effort level; use one of {}",
-                crate::config::EFFORTS.join(", ")
+                crate::shared::EFFORTS.join(", ")
             )
         );
         assert_eq!(

@@ -4,7 +4,7 @@
 //! place to write, those limits, an environment of the image's own and [`ENV`], and nothing of
 //! the host's (home, credentials, sockets); and what the system prompt says about it.
 
-use super::limits::{Limits, requested};
+use crate::shared::limits::{Limits, requested};
 use serde_json::Value;
 use std::path::Path;
 
@@ -173,7 +173,7 @@ pub fn prompt(c: &Limits) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::limits::CEILING;
+    use crate::shared::limits::CEILING;
     use serde_json::json;
 
     #[test]

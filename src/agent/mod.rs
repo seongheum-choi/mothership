@@ -10,58 +10,17 @@ pub mod limit;
 
 pub use event::Event;
 
-use crate::config::AgentConfig;
+use crate::{
+    config::AgentConfig,
+    shared::{GitRepo, Runner, limits::Limits},
+};
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fmt, path::PathBuf, process::Stdio, str::FromStr};
+use std::{path::PathBuf, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout},
 };
-
-/// The CLI that runs a turn: `AGENT_RUNNER`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Runner {
-    #[default]
-    Claude,
-    Codex,
-}
-
-impl Runner {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-        }
-    }
-
-    /// The first event of a run, which an agent that never starts does not send.
-    pub fn start_event(self) -> &'static str {
-        match self {
-            Self::Claude => "`system:init` from Claude Code",
-            Self::Codex => "`thread.started` from Codex",
-        }
-    }
-}
-
-impl fmt::Display for Runner {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl FromStr for Runner {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, String> {
-        [Self::Claude, Self::Codex]
-            .into_iter()
-            .find(|runner| runner.name() == s)
-            .ok_or_else(|| format!("{s:?} is not a runner; use claude or codex"))
-    }
-}
 
 /// Everything one turn needs that depends on the session.
 #[derive(Clone)]
@@ -91,9 +50,9 @@ pub struct Launch {
     /// The repository's `sandbox_image`, for its `sandbox` runs.
     pub sandbox_image: Option<String>,
     /// The repository's `sandbox_limits`, or why its `sandbox` runs are refused.
-    pub sandbox_limits: Result<crate::host::limits::Limits, String>,
+    pub sandbox_limits: Result<Limits, String>,
     /// The repository the workspace is a worktree of, for its `git` runs.
-    pub git: Option<crate::host::GitRepo>,
+    pub git: Option<GitRepo>,
     pub env: Vec<(String, String)>,
 }
 
@@ -233,18 +192,5 @@ pub fn kill_tree(root: u32) {
             );
         }
         next += 1;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runner_names_round_trip() {
-        for runner in [Runner::Claude, Runner::Codex] {
-            assert_eq!(runner.name().parse(), Ok(runner));
-        }
-        assert!("gpt".parse::<Runner>().is_err());
     }
 }

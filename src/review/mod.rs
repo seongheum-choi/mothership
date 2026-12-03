@@ -5,22 +5,12 @@
 pub mod intake;
 pub mod text;
 
-use crate::repos::Repo;
-use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use crate::{repos::Repo, shared::ReviewBackend};
+use anyhow::{Context, Result};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    str::FromStr,
 };
-
-/// `REVIEW_BACKEND`, or a `repos.json` entry's `review_backend`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ReviewBackend {
-    GitHub,
-    Gerrit,
-}
 
 impl ReviewBackend {
     /// Appended to issue sessions' system prompt unless `APPEND_SYSTEM_PROMPT_FILE` replaces it.
@@ -42,18 +32,6 @@ impl ReviewBackend {
                  asking about it, pipe the text into `gerrit-reply <change> <patch-set> --new \
                  <path> <line>`, which leaves it as an unresolved comment."
             }
-        }
-    }
-}
-
-impl FromStr for ReviewBackend {
-    type Err = anyhow::Error;
-
-    fn from_str(name: &str) -> anyhow::Result<Self> {
-        match name.to_ascii_lowercase().as_str() {
-            "github" => Ok(Self::GitHub),
-            "gerrit" => Ok(Self::Gerrit),
-            other => bail!("unknown REVIEW_BACKEND {other:?} (supported: github, gerrit)"),
         }
     }
 }

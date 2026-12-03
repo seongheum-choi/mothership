@@ -3,9 +3,10 @@
 
 use super::{Msg, Outcome, Registry, Surface, Update, process::Ended, relay::ProgressTail};
 use crate::{
-    agent::{Launch, Runner, limit},
+    agent::{Launch, limit},
     app::App,
     host,
+    shared::Runner,
 };
 use anyhow::Result;
 use std::{sync::Arc, time::Instant};
