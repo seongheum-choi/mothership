@@ -4,7 +4,7 @@
 use super::{Host, request, seatbelt};
 use crate::{
     agent::{Confined, Launch},
-    app::App,
+    config::Config,
 };
 use anyhow::Context;
 use request::CodexRun;
@@ -71,11 +71,11 @@ pub struct CodexHome {
 }
 
 impl CodexHome {
-    pub fn of(app: &App, key: &str) -> Self {
-        let home = super::codex_home(app);
+    pub fn of(cfg: &Config, key: &str) -> Self {
+        let home = super::codex_home(cfg);
         Self {
             home: std::fs::canonicalize(&home).unwrap_or(home),
-            state: state_root(&app.cfg.home).join(crate::store::file_name(key)),
+            state: state_root(&cfg.home).join(crate::store::file_name(key)),
         }
     }
 }
@@ -155,15 +155,19 @@ pub fn binaries(bin: &Path) -> Vec<PathBuf> {
 /// the session read. Its environment is a run's (see [`super::env`]), not mothership's, with
 /// the session's own `TMPDIR` from the turn, since `/tmp` is not writable and no other session's.
 /// Without `HOST_SANDBOX` there is none, and the turn fails rather than read the whole home.
-pub fn runner(app: &App, key: &str, launch: &Launch) -> anyhow::Result<Confined> {
-    let sandbox = (app.cfg.agent.host_sandbox.clone())
+/// `bin` is `CODEX_BIN` as found on the agent's `PATH`, if it is.
+pub fn runner(
+    cfg: &Config,
+    bin: Option<PathBuf>,
+    key: &str,
+    launch: &Launch,
+) -> anyhow::Result<Confined> {
+    let sandbox = (cfg.agent.host_sandbox.clone())
         .context("HOST_SANDBOX is not a file, so Codex cannot run confined to the session")?;
-    let bin = app
-        .codex_bin()
-        .unwrap_or_else(|| app.cfg.agent.codex_bin.clone().into());
-    let own = app.session_dir(key);
-    let codex = CodexHome::of(app, key);
-    let filter = super::run_root(&app.cfg.home).join(super::seccomp::FILE);
+    let bin = bin.unwrap_or_else(|| cfg.agent.codex_bin.clone().into());
+    let own = cfg.session_dir(key);
+    let codex = CodexHome::of(cfg, key);
+    let filter = super::run_root(&cfg.home).join(super::seccomp::FILE);
     let prefix = super::confinement(
         &sandbox,
         &filter,

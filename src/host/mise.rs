@@ -14,15 +14,15 @@ use super::{
     upstream::Upstream,
 };
 use crate::{
-    app::App,
+    config::Config,
     repos::Repo,
-    store::{remove_if_present, write_private},
+    store::{Store, remove_if_present, write_private},
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
@@ -37,18 +37,28 @@ const TIMEOUT: Duration = Duration::from_mins(15);
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
-/// A repository with `mise_install`, and the instance that installs its tools.
+/// A repository with `mise_install`, and what of the instance installs its tools.
 #[derive(Clone)]
 pub struct MiseInstall {
-    app: Arc<App>,
+    /// `MOTHERSHIP_HOME`, where the configs and mise's cache go.
+    home: PathBuf,
+    /// `MISE_BIN`.
+    bin: String,
+    /// mothership's own git credentials, for the fetch.
+    git_env: Vec<(String, String)>,
+    /// Where the config installed last is kept.
+    store: Arc<Store>,
     repo: Repo,
 }
 
 impl MiseInstall {
     /// `repo`'s, when it sets `mise_install`.
-    pub fn of(app: &Arc<App>, repo: &Repo) -> Option<Self> {
+    pub fn of(cfg: &Config, store: &Arc<Store>, repo: &Repo) -> Option<Self> {
         (repo.mise_install).then(|| Self {
-            app: Arc::clone(app),
+            home: cfg.home.clone(),
+            bin: cfg.agent.mise_bin.clone(),
+            git_env: crate::config::git_credentials::git_env(cfg.gerrit.as_ref()),
+            store: Arc::clone(store),
             repo: repo.clone(),
         })
     }
@@ -73,7 +83,7 @@ impl MiseInstall {
         match self.install().await {
             Ok(Some(hash)) => {
                 tracing::info!("installed {name}'s mise tools ({hash})");
-                (self.app.store).update(|s| s.mise_installed.insert(name.clone(), hash));
+                (self.store).update(|s| s.mise_installed.insert(name.clone(), hash));
             }
             Ok(None) => tracing::debug!("{name}'s mise tools are installed already"),
             Err(e) => tracing::warn!("installing {name}'s mise tools failed: {e}"),
@@ -83,21 +93,19 @@ impl MiseInstall {
     /// Installs the default branch's tools; the hash of the config installed, or `None` when
     /// there was nothing new.
     async fn install(&self) -> Result<Option<String>, String> {
-        let (app, repo) = (&self.app, &self.repo);
+        let repo = &self.repo;
         // mothership's own environment, never `AGENT_ENV`: this is the operator's install.
         let env: Vec<_> = (std::env::vars())
-            .chain(crate::config::git_credentials::git_env(
-                app.cfg.gerrit.as_ref(),
-            ))
+            .chain(self.git_env.iter().cloned())
             .collect();
-        let root = super::run_root(&app.cfg.home);
+        let root = super::run_root(&self.home);
         let files = configs(&repo.path, &repo.base_branch, &root, &env).await?;
-        let last = (app.store).read(|s| s.mise_installed.get(&repo.name).cloned());
+        let last = (self.store).read(|s| s.mise_installed.get(&repo.name).cloned());
         let Some(hash) = due(&files, last.as_deref()) else {
             return Ok(None);
         };
-        let dir = app.cfg.home.join("mise").join(&repo.name);
-        let cache = app.cfg.home.join("mise-cache");
+        let dir = self.home.join("mise").join(&repo.name);
+        let cache = self.home.join("mise-cache");
         let io = |e: std::io::Error| format!("{}: {e}", dir.display());
         super::private_dir(&dir).map_err(io)?;
         super::private_dir(&cache).map_err(io)?;
@@ -108,7 +116,7 @@ impl MiseInstall {
             write_private(&dir.join(name), bytes).map_err(io)?;
         }
         let run = RunDir::create(&root).map_err(|e| format!("cannot make its directory: {e}"))?;
-        let mut cmd = Command::new(&app.cfg.agent.mise_bin);
+        let mut cmd = Command::new(&self.bin);
         cmd.arg("install")
             .current_dir(&dir)
             .env("MISE_TRUSTED_CONFIG_PATHS", &dir)
