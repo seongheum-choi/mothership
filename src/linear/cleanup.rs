@@ -4,6 +4,7 @@
 
 use crate::{
     app::App,
+    host::after_worktree_remove,
     repos::{self, Repo},
     sessions::existing_repo,
     store::SessionRec,
@@ -92,7 +93,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
     let workspaces = app
         .store
         .read(|s| removable_workspaces(&s.sessions, issue_id));
-    let repos = app.repos();
+    let (repos, env) = (app.repos(), app.agent_env("linear"));
     for (workspace, (sid, recorded)) in workspaces {
         let main_clone = match recorded {
             Some(_) => None,
@@ -133,7 +134,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
                         repo.name
                     );
                     // Under the lock, so a session cutting the worktree again waits for it.
-                    crate::host::after_worktree_remove(app, &sid, repo, &workspace).await;
+                    after_worktree_remove(&app.cfg, &env, &sid, repo, &workspace).await;
                 }
                 Ok(false) => {
                     tracing::warn!(

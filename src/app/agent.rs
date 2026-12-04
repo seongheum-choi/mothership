@@ -120,12 +120,6 @@ impl App {
         github.into_iter().chain(gerrit).collect()
     }
 
-    /// The session's own directory under the progress directory: its progress file and the
-    /// runs it asks mothership for. Of that directory, only its own is writable to a session.
-    pub fn session_dir(&self, key: &str) -> PathBuf {
-        self.cfg.progress_dir().join(crate::store::file_name(key))
-    }
-
     /// The `--settings` for session `key`'s agent working in `workspace`: see
     /// [`sandbox::settings`]. `host` adds what a run mothership starts for the session needs:
     /// Codex's home and binary (see [`crate::host`]).
@@ -137,7 +131,7 @@ impl App {
         deny: &[String],
     ) -> Settings {
         let mut paths = self.cfg.sandbox.clone();
-        paths.write.push(self.session_dir(key));
+        paths.write.push(self.cfg.session_dir(key));
         paths.write.extend(self.tmp.writable(key));
         let mut deny = deny.to_vec();
         deny.extend(self.tmp.deny_rules(key));
@@ -154,7 +148,10 @@ impl App {
             settings
         };
         let mut host_readable = readable.to_vec();
-        host_readable.extend(crate::host::codex_paths(self));
+        host_readable.extend(crate::host::codex_paths(
+            &self.cfg,
+            self.codex_bin().as_deref(),
+        ));
         Settings {
             agent: settings(readable),
             host: settings(&host_readable),

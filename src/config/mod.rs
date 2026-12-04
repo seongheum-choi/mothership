@@ -185,6 +185,12 @@ impl Config {
         self.home.join("progress")
     }
 
+    /// The session's own directory under [`Self::progress_dir`]: its progress file and the runs
+    /// it asks mothership for. Of that directory, only its own is writable to a session.
+    pub fn session_dir(&self, key: &str) -> PathBuf {
+        self.progress_dir().join(crate::store::file_name(key))
+    }
+
     /// Claude Code plugins installed by dropping a directory into `<home>/plugins`.
     /// Read per turn, so adding or removing one needs no restart.
     pub fn plugin_dirs(&self) -> Vec<PathBuf> {
@@ -217,7 +223,7 @@ fn home_of(user_home: &Path) -> PathBuf {
 }
 
 /// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`; each session adds its own directory
-/// under the progress directory (see [`crate::app::App::session_dir`]).
+/// under the progress directory (see [`Config::session_dir`]).
 fn sandbox_paths(vars: &Vars, user_home: &Path) -> Result<sandbox::Paths> {
     type Parse = fn(&str, Option<&str>, &Path) -> Result<Vec<PathBuf>>;
     let setting = |key: &str, parse: Parse| parse(key, vars.get(key).as_deref(), user_home);

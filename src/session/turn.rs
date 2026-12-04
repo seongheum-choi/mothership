@@ -155,7 +155,7 @@ impl<S: Surface> Turn<'_, S> {
 /// ask for, named to the agent in `launch`'s environment, with a [`host::Watch`] serving those
 /// runs.
 fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTail, host::Watch)> {
-    let dir = app.session_dir(key);
+    let dir = app.cfg.session_dir(key);
     if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
         // The progress file of the layout before session directories.
         std::fs::remove_file(&dir)?;
@@ -190,13 +190,13 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         sandbox_limits: launch.sandbox_limits.clone(),
         mise: (launch.git.as_ref())
             .and_then(|g| crate::repos::owning(&app.repos(), &g.clone).cloned())
-            .and_then(|repo| host::MiseInstall::of(app, &repo)),
+            .and_then(|repo| host::MiseInstall::of(&app.cfg, &app.store, &repo)),
         git: host::GitRuns::new(launch.git.clone(), marker),
         container_runtime: Arc::clone(&app.container_runtime),
         codex: app
             .codex_bin()
             .unwrap_or_else(|| app.cfg.agent.codex_bin.clone().into()),
-        codex_home: host::CodexHome::of(app, key),
+        codex_home: host::CodexHome::of(&app.cfg, key),
         // Without one, a request still gets an answer: the error that the sandbox cannot start.
         sandbox: app.cfg.agent.host_sandbox.clone().unwrap_or_default(),
     };

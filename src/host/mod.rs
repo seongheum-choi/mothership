@@ -36,7 +36,7 @@ pub use runtime::Runtime;
 pub use sandbox::prompt as sandbox_prompt;
 pub use watch::{Watch, watch};
 
-use crate::app::App;
+use crate::config::Config;
 use request::Request;
 use serde_json::Value;
 use std::{
@@ -97,10 +97,11 @@ pub struct Host {
 
 /// Paths a Codex run reads besides the session's: Codex's home (its login and config) and
 /// its binaries, found on the agent's `PATH` (see [`codex::binaries`]).
-pub fn codex_paths(app: &App) -> Vec<PathBuf> {
-    let mut paths = vec![codex_home(app)];
-    if let Some(bin) = app.codex_bin() {
-        paths.extend(codex::binaries(&bin));
+/// `bin` is `CODEX_BIN` as found there, if it is.
+pub fn codex_paths(cfg: &Config, bin: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths = vec![codex_home(cfg)];
+    if let Some(bin) = bin {
+        paths.extend(codex::binaries(bin));
     }
     paths
 }
@@ -139,9 +140,9 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// `CODEX_HOME` as agents get it, or `~/.codex`.
-pub fn codex_home(app: &App) -> PathBuf {
-    crate::config::last_value(&app.cfg.agent_env, "CODEX_HOME")
-        .map_or_else(|| app.cfg.user_home.join(".codex"), PathBuf::from)
+pub fn codex_home(cfg: &Config) -> PathBuf {
+    crate::config::last_value(&cfg.agent_env, "CODEX_HOME")
+        .map_or_else(|| cfg.user_home.join(".codex"), PathBuf::from)
 }
 
 /// A run's environment: the agent's, less what `settings` hide from Bash (the Claude Code

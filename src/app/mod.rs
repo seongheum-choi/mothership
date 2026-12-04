@@ -39,7 +39,8 @@ pub struct App {
     /// The repository list and model defaults, reloaded when their files change.
     live: Live,
     pub http: reqwest::Client,
-    pub store: Store,
+    /// Shared with the work it starts in the background (see [`crate::host::MiseInstall`]).
+    pub store: Arc<Store>,
     pub linear: Arc<Registry<Linear>>,
     pub zulip: Option<Arc<Registry<Zulip>>>,
     pub github: Option<GitHub>,
@@ -69,7 +70,7 @@ impl App {
             }
             checked => checked?,
         }
-        let store = Store::open(cfg.home.join("state.json"))?;
+        let store = Arc::new(Store::open(cfg.home.join("state.json"))?);
         if store.read(|s| s.linear.access_token.is_empty())
             && let Some(seed) = &cfg.linear.seed_tokens
         {
