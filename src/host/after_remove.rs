@@ -2,7 +2,7 @@
 //! its worktrees, to clean up what the worktree kept outside it, such as its databases.
 
 use super::process::{self, RunDir};
-use crate::{app::App, repos::Repo};
+use crate::{config::Config, repos::Repo};
 use std::{path::Path, time::Duration};
 use tokio::process::Command;
 
@@ -12,12 +12,19 @@ pub const REMOVED: &str = "MOTHERSHIP_REMOVED_WORKTREE";
 const TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Runs `repo`'s `after_worktree_remove`, if it has one, for the worktree `removed` that just
-/// went, and logs how it ended; a failure changes nothing else.
-pub async fn after_worktree_remove(app: &App, sid: &str, repo: &Repo, removed: &Path) {
+/// went, with `env` as the agent's environment, and logs how it ended; a failure changes
+/// nothing else.
+pub async fn after_worktree_remove(
+    cfg: &Config,
+    env: &[(String, String)],
+    sid: &str,
+    repo: &Repo,
+    removed: &Path,
+) {
     let Some(command) = &repo.after_worktree_remove else {
         return;
     };
-    match run(app, repo, command, removed).await {
+    match run(cfg, env, repo, command, removed).await {
         Ok(()) => tracing::info!(
             "[{sid}] ran {}'s after_worktree_remove for {}",
             repo.name,
@@ -35,18 +42,24 @@ pub async fn after_worktree_remove(app: &App, sid: &str, repo: &Repo, removed: &
 /// files the agent wrote. It is repository content, so it runs under `HOST_SANDBOX` like a
 /// host command, with the instance's sandbox paths, the agent's environment and the network
 /// open; the main clone is its workspace.
-async fn run(app: &App, repo: &Repo, command: &str, removed: &Path) -> Result<(), String> {
-    let sandbox = (app.cfg.agent.host_sandbox.as_deref())
+async fn run(
+    cfg: &Config,
+    env: &[(String, String)],
+    repo: &Repo,
+    command: &str,
+    removed: &Path,
+) -> Result<(), String> {
+    let sandbox = (cfg.agent.host_sandbox.as_deref())
         .ok_or("HOST_SANDBOX is not a file, so it cannot run confined")?;
-    let root = super::run_root(&app.cfg.home);
+    let root = super::run_root(&cfg.home);
     let dir = RunDir::create(&root).map_err(|e| format!("cannot make its directory: {e}"))?;
     let settings = crate::sandbox::settings(
-        &app.cfg.user_home,
-        &app.cfg.home,
+        &cfg.user_home,
+        &cfg.home,
         &repo.path,
         &[],
         &[],
-        &app.cfg.sandbox,
+        &cfg.sandbox,
     );
     let filter = root.join(super::seccomp::FILE);
     let profile = super::confinement(
@@ -58,7 +71,7 @@ async fn run(app: &App, repo: &Repo, command: &str, removed: &Path) -> Result<()
         .args(["/bin/sh", "-c", &format!("exec 2>&1\n{command}")])
         .current_dir(&repo.path)
         .env_clear()
-        .envs(super::env(&settings, &app.agent_env("linear")))
+        .envs(super::env(&settings, env))
         .env(REMOVED, removed);
     let out = process::run(cmd, &dir.0, None, TIMEOUT).await?;
     if out.status.success() {

@@ -17,7 +17,7 @@ pub fn kill_left<'a>(app: &App, keys: impl IntoIterator<Item = &'a str>) {
     let needles: Vec<String> = keys
         .iter()
         .map(|k| {
-            let file = app.session_dir(k).join("progress.log");
+            let file = app.cfg.session_dir(k).join("progress.log");
             format!("MOTHERSHIP_PROGRESS_FILE={}", file.display())
         })
         .collect();

@@ -43,7 +43,7 @@ impl Linear {
         let git_env = crate::config::git_credentials::git_env(app.cfg.gerrit.as_ref());
         let workspace =
             worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &git_env).await?;
-        if let Some(mise) = crate::host::MiseInstall::of(app, repo) {
+        if let Some(mise) = crate::host::MiseInstall::of(&app.cfg, &app.store, repo) {
             mise.start();
         }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);

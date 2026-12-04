@@ -45,7 +45,12 @@ impl<S: Surface> Turn<'_, S> {
         let pinned = launch.pinned;
         let can_switch = runner == Runner::Claude && !pinned && app.codex_installed();
         let codex = match runner {
-            Runner::Codex => Some(crate::host::codex_runner(app, key, &launch)?),
+            Runner::Codex => Some(crate::host::codex_runner(
+                &app.cfg,
+                app.codex_bin(),
+                key,
+                &launch,
+            )?),
             Runner::Claude => None,
         };
         let mut agent = Agent::spawn(&app.cfg.agent, &launch, codex)?;
