@@ -3,17 +3,11 @@
 
 use crate::{
     harness::{Ctx, Harness, Setup, Skipped},
-    scenarios::{Scenario, body, created, issue, prompted},
+    scenarios::{Scenario, body, created, issue, prompted, scenarios},
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::process::Output;
-
-macro_rules! scenarios {
-    ($($name:ident),* $(,)?) => {
-        &[$((stringify!($name), (|ctx| Box::pin($name(ctx))) as Scenario)),*]
-    };
-}
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
     cli_status_reads_every_activity_page,
