@@ -9,8 +9,8 @@ impl App {
         let mut router = Router::new()
             .route("/status", get(status::status))
             .merge(crate::linear::routes());
-        if self.zulip.is_some() {
-            router = router.merge(crate::zulip::routes());
+        if let Some(hook) = self.zulip_hook() {
+            router = router.merge(crate::zulip::routes(hook));
         }
         if self.github.is_some() {
             router = router.merge(crate::github::routes());
@@ -21,8 +21,23 @@ impl App {
         router.with_state(self.clone())
     }
 
+    /// What Zulip's routes get, when Zulip is on.
+    fn zulip_hook(self: &Arc<Self>) -> Option<crate::zulip::Hook> {
+        let zulip = Arc::clone(self.zulip.as_ref()?);
+        let (app, registry) = (Arc::clone(self), Arc::clone(&zulip));
+        let refresh = Arc::clone(self);
+        Some(crate::zulip::Hook {
+            zulip,
+            store: Arc::clone(&self.store),
+            refresh: Box::new(move || refresh.refresh()),
+            submit: Box::new(move |key, text, ticket| registry.submit(&app, key, text, ticket)),
+        })
+    }
+
     /// What Gerrit's routes get, when Gerrit is on.
     fn gerrit_hook(self: &Arc<Self>) -> Option<crate::gerrit::Hook> {
+        // Copied once: equal to reading them per request only because neither changes after
+        // `App::new`.
         let (cfg, gerrit) = (self.cfg.gerrit.as_ref()?, self.gerrit.as_ref()?);
         let app = Arc::clone(self);
         Some(crate::gerrit::Hook {

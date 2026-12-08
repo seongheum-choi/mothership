@@ -1,6 +1,6 @@
 //! The Zulip `Surface`: how a conversation's agent is launched and how its answer is posted.
 
-use super::{ANSWERED, RECEIVED, Ticket, Zulip, client};
+use super::{ANSWERED, RECEIVED, Ticket, Zulip};
 use crate::{
     agent::Launch,
     app::{App, Place},
@@ -98,11 +98,11 @@ impl Surface for Zulip {
     }
 
     async fn finish(&self, app: &Arc<App>, key: &str, tickets: Vec<Ticket>, outcome: Outcome) {
-        choice::settle(app, key, &outcome);
+        choice::settle(&app.store, key, &outcome);
         let Some(dest) = tickets.last().map(|t| t.dest.clone()) else {
             return;
         };
-        let client = client(app);
+        let client = self.client();
         let reply = match outcome {
             Outcome::Reply(text) => text,
             Outcome::Failed(text) => format!("Sorry, that failed: {text}"),

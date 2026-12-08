@@ -197,7 +197,7 @@ impl Surface for Linear {
     }
 
     async fn finish(&self, app: &Arc<App>, key: &str, _tickets: Vec<()>, outcome: Outcome) {
-        choice::settle(app, key, &outcome);
+        choice::settle(&app.store, key, &outcome);
         self.activity(app, key, activity::outcome(&outcome), false)
             .await;
         self.register_pull_requests(app, key, &outcome).await;

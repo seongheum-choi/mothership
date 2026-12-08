@@ -5,7 +5,12 @@ mod api;
 mod conversation;
 mod surface;
 
-use crate::{app::App, config::trusts, session::choice, signature};
+use crate::{
+    config::{ZulipConfig, trusts},
+    session::{Registry, choice},
+    signature,
+    store::Store,
+};
 use api::{Client, Destination};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use conversation::{conversation, strip_mention, topic_context};
@@ -16,25 +21,56 @@ const RECEIVED: &str = "eyes";
 const ANSWERED: &str = "check";
 const CONTEXT_MESSAGES: u32 = 50;
 
-pub struct Zulip;
+/// The Zulip surface: its settings and the HTTP client it posts with.
+pub struct Zulip {
+    cfg: ZulipConfig,
+    http: reqwest::Client,
+}
+
+impl Zulip {
+    pub fn new(cfg: ZulipConfig, http: reqwest::Client) -> Self {
+        Self { cfg, http }
+    }
+
+    fn client(&self) -> Client<'_> {
+        Client {
+            http: &self.http,
+            cfg: &self.cfg,
+        }
+    }
+}
+
+/// What a Zulip message reaches of the instance; the composition root (`app/`) builds it.
+pub struct Hook {
+    pub zulip: Arc<Registry<Zulip>>,
+    /// The conversations, for their title, cursor and directives.
+    pub store: Arc<Store>,
+    /// Picks up changes to the repository list before a message is routed.
+    pub refresh: Box<dyn Fn() + Send + Sync>,
+    pub submit: Submit,
+}
+
+/// Hands a prompt to its conversation's worker ([`Registry::submit`]), which still takes the
+/// whole instance for the turns it starts.
+pub type Submit = Box<dyn Fn(&str, String, Ticket) + Send + Sync>;
 
 pub struct Ticket {
     message_id: u64,
     dest: Destination,
 }
 
-pub fn routes() -> Router<Arc<App>> {
-    Router::new().route("/zulip-webhook", post(webhook))
+pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
+    Router::new()
+        .route("/zulip-webhook", post(webhook))
+        .with_state(Arc::new(hook))
 }
 
-async fn webhook(State(app): State<Arc<App>>, Json(p): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn webhook(State(hook): State<Arc<Hook>>, Json(p): Json<Value>) -> (StatusCode, Json<Value>) {
     let ok = (
         StatusCode::OK,
         Json(json!({ "response_not_required": true })),
     );
-    let Some(cfg) = &app.cfg.zulip else {
-        return (StatusCode::NOT_FOUND, Json(json!({})));
-    };
+    let cfg = &hook.zulip.surface.cfg;
     let token = p["token"].as_str().unwrap_or_default();
     if !signature::constant_time_eq(token.as_bytes(), cfg.webhook_token.as_bytes()) {
         return (StatusCode::UNAUTHORIZED, Json(json!({})));
@@ -45,20 +81,19 @@ async fn webhook(State(app): State<Arc<App>>, Json(p): Json<Value>) -> (StatusCo
     {
         return ok;
     }
-    tokio::spawn(handle(app, p));
+    tokio::spawn(handle(hook, p));
     ok
 }
 
-async fn handle(app: Arc<App>, p: Value) {
-    let Some(zulip) = &app.zulip else { return };
-    app.refresh();
+async fn handle(hook: Arc<Hook>, p: Value) {
+    (hook.refresh)();
     let message = &p["message"];
     let Some(message_id) = message["id"].as_u64() else {
         return;
     };
     let (key, dest, location) = conversation(message);
     tracing::info!("[{key}] zulip message {message_id}");
-    let client = client(&app);
+    let client = hook.zulip.surface.client();
     if !trusts(
         &client.cfg.trusted_emails,
         &[message["sender_email"].as_str()],
@@ -81,7 +116,7 @@ async fn handle(app: Arc<App>, p: Value) {
     if let Destination::Stream { topic, .. } = &dest
         && let Some(channel) = message["display_recipient"].as_str()
     {
-        let cursor = app
+        let cursor = hook
             .store
             .read(|s| s.sessions.get(&key).and_then(|r| r.cursor));
         match client
@@ -109,12 +144,12 @@ async fn handle(app: Arc<App>, p: Value) {
         message["sender_full_name"].as_str().unwrap_or_default(),
         message["sender_email"].as_str().unwrap_or_default(),
     );
-    app.store.update(|s| {
+    hook.store.update(|s| {
         let rec = s.sessions.entry(key.clone()).or_default();
         rec.title = location;
         rec.cursor = Some(message_id);
     });
-    if let Err(problem) = choice::record(&app, &key, text) {
+    if let Err(problem) = choice::record(&hook.store, &key, text) {
         tracing::warn!("[{key}] {problem}");
         let refused = async {
             client.post_message(&dest, &problem).await?;
@@ -125,16 +160,5 @@ async fn handle(app: Arc<App>, p: Value) {
         }
         return;
     }
-    zulip.submit(&app, &key, prompt, Ticket { message_id, dest });
-}
-
-fn client(app: &App) -> Client<'_> {
-    Client {
-        http: &app.http,
-        cfg: app
-            .cfg
-            .zulip
-            .as_ref()
-            .expect("zulip routes run only when configured"),
-    }
+    (hook.submit)(&key, prompt, Ticket { message_id, dest });
 }

@@ -15,7 +15,7 @@ use crate::{
     app::App,
     config::ModelDefaults,
     shared::{ModelFields, Runner, efforts},
-    store::{Launched, SessionRec},
+    store::{Launched, SessionRec, Store},
 };
 use scope::{Source, candidates, from_label, from_message, label_value, pick, pick_optional, say};
 
@@ -169,13 +169,13 @@ fn choose(rec: &SessionRec, scopes: &Scopes<'_>, defaults: &ModelDefaults) -> Ch
 
 /// After a turn: a model a message chose stays once a turn with it answered, and gives way to
 /// the one before it when that turn failed, so an unknown model does not fail every turn.
-pub fn settle(app: &App, key: &str, outcome: &Outcome) {
+pub fn settle(store: &Store, key: &str, outcome: &Outcome) {
     let failed = match outcome {
         Outcome::Reply(_) => false,
         Outcome::Failed(_) => true,
         Outcome::Stopped(_) => return,
     };
-    app.store.update(|s| {
+    store.update(|s| {
         let Some(rec) = s.sessions.get_mut(key) else {
             return;
         };
