@@ -3,6 +3,7 @@
 
 use super::{
     cleanup::{issue_change, on_issue_change},
+    on_pull_request,
     pin::admits,
     start::start_turn,
 };
@@ -72,15 +73,20 @@ async fn handle(app: Arc<App>, p: Value) {
     if p["type"] != "AgentSessionEvent" {
         return;
     }
-    let (Some(sid), issue) = (
-        p["agentSession"]["id"].as_str(),
-        &p["agentSession"]["issue"],
-    ) else {
+    let Some(sid) = p["agentSession"]["id"].as_str() else {
+        tracing::warn!(
+            "ignored a Linear {} event without a session id",
+            p["action"]
+        );
         return;
     };
-    if issue.is_null() {
-        return;
-    }
+    // A session opened on a pull request in Linear's review has no issue; once it starts, its
+    // record holds the issue the pull request belongs to.
+    let issueless = p["agentSession"]["issue"].is_null();
+    let recorded = issueless
+        .then(|| on_pull_request::recorded_issue(&app, sid))
+        .flatten();
+    let issue = recorded.as_ref().unwrap_or(&p["agentSession"]["issue"]);
     let (prompt, request) = match p["action"].as_str() {
         Some("created") if app.linear.surface.opened_here(&app, sid).await => {
             tracing::info!("[{sid}] linear created: opened by mothership, already started");
@@ -94,6 +100,11 @@ async fn handle(app: Arc<App>, p: Value) {
             if !trusts(&app.cfg.linear.trusted_users, &caller(&p)) =>
         {
             refuse(&app, sid, action, caller(&p)[0]).await;
+            return;
+        }
+        // Even when recorded already: the issue's state is not this session's to move.
+        Some("created") if issueless => {
+            on_pull_request::open(&app, sid, &p).await;
             return;
         }
         Some("created") => {
@@ -123,14 +134,35 @@ async fn handle(app: Arc<App>, p: Value) {
             }
             return;
         }
+        Some("prompted") if issue.is_null() => {
+            let reason = "This session has no Linear issue and never started, so I can't \
+                          continue it. Start a new one once its pull request links an issue.";
+            unhandled(&app, sid, reason).await;
+            return;
+        }
         Some("prompted") => {
             let body = p["agentActivity"]["content"]["body"].as_str();
             (body.unwrap_or_default().to_string(), body)
         }
-        _ => return,
+        _ => {
+            let reason = format!(
+                "I don't handle agent session events of action {}.",
+                p["action"]
+            );
+            unhandled(&app, sid, &reason).await;
+            return;
+        }
     };
     tracing::info!("[{sid}] linear {} on {}", p["action"], issue["identifier"]);
     start_turn(&app, sid, issue, prompt, request).await;
+}
+
+/// Logs why the session's event starts nothing and tells the requester, so no event is dropped
+/// unanswered.
+pub(super) async fn unhandled(app: &Arc<App>, sid: &str, reason: &str) {
+    tracing::warn!("[{sid}] not started: {reason}");
+    let content = json!({ "type": "error", "body": reason });
+    app.linear.surface.api.activity(sid, content, false).await;
 }
 
 /// Who called the agent, as their Linear user id and email: who delegated or mentioned it for

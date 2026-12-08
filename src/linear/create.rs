@@ -57,7 +57,6 @@ impl Linear {
             title,
             prompt,
         } = opening;
-        let field = |k: &str| issue[k].as_str().unwrap_or_default().to_string();
         let label = format!("{}#{}", pr.repo, pr.number);
         let sid = {
             // Linear may send the session's `created` webhook before this call returns; it
@@ -82,7 +81,7 @@ impl Linear {
                 "mutation($input: AgentSessionCreateOnIssue!) { \
                  agentSessionCreateOnIssue(input: $input) { success agentSession { id } } }",
                 json!({ "input": {
-                    "issueId": field("id"),
+                    "issueId": issue["id"],
                     "externalUrls": [{ "label": label, "url": pr.url }],
                 } }),
             );
@@ -93,23 +92,8 @@ impl Linear {
                 .as_str()
                 .context("agentSessionCreateOnIssue returned no session")?
                 .to_string();
-            app.store.update(|s| {
-                s.sessions.insert(
-                    sid.clone(),
-                    SessionRec {
-                        issue_id: field("id"),
-                        identifier: field("identifier"),
-                        title: field("title"),
-                        url: field("url"),
-                        repo: Some(repo),
-                        mode_pending: true,
-                        branch: Some(branch),
-                        pull_requests: vec![pr.url.clone()],
-                        pull_request: Some(pr.clone()),
-                        ..SessionRec::default()
-                    },
-                );
-            });
+            let rec = pull_request_rec(issue, repo, branch, pr.clone());
+            app.store.update(|s| s.sessions.insert(sid.clone(), rec));
             sid
         };
         if let Err(e) = self.set_summary(&sid, &summary(&pr, title)).await {
@@ -134,6 +118,30 @@ impl Linear {
         self.api
             .update_session(sid, json!({ "summary": summary }))
             .await
+    }
+}
+
+/// The record of a session on `issue` for the pull request `pr` with head `branch`, in the
+/// repository `repo`: its worktree is `<identifier>-pr<number>` on that branch, and GitHub
+/// feedback on the pull request comes to it.
+pub(super) fn pull_request_rec(
+    issue: &Value,
+    repo: String,
+    branch: String,
+    pr: PullRequestRef,
+) -> SessionRec {
+    let field = |k: &str| issue[k].as_str().unwrap_or_default().to_string();
+    SessionRec {
+        issue_id: field("id"),
+        identifier: field("identifier"),
+        title: field("title"),
+        url: field("url"),
+        repo: Some(repo),
+        mode_pending: true,
+        branch: Some(branch),
+        pull_requests: vec![pr.url.clone()],
+        pull_request: Some(pr),
+        ..SessionRec::default()
     }
 }
 

@@ -10,6 +10,7 @@ mod issue;
 mod launch;
 mod mcp;
 mod oauth;
+mod on_pull_request;
 mod pin;
 mod pr;
 mod prerouting;

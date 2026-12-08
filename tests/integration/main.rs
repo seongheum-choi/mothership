@@ -11,6 +11,7 @@ mod github_scenarios;
 mod harness;
 mod host_run_scenarios;
 mod linear_background_scenarios;
+mod linear_review_scenarios;
 mod linear_sandbox_scenarios;
 mod linear_scenarios;
 mod linear_worktree_scenarios;
@@ -93,6 +94,7 @@ fn selected(filter: Option<&str>) -> impl Iterator<Item = &'static (&'static str
         .chain(linear_sandbox_scenarios::ALL)
         .chain(linear_worktree_scenarios::ALL)
         .chain(linear_background_scenarios::ALL)
+        .chain(linear_review_scenarios::ALL)
         .chain(github_scenarios::ALL)
         .chain(zulip_scenarios::ALL)
         .chain(reload_scenarios::ALL)

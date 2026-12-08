@@ -7,7 +7,10 @@ use super::{
     feedback::{Feedback, Head},
     reply::MARKER,
 };
-use crate::linear::Opening;
+use crate::{
+    linear::{Opening, ReviewSessions},
+    store::Store,
+};
 use anyhow::{Context, Result};
 use serde_json::Value;
 
@@ -18,7 +21,8 @@ const NO_ISSUE: &str = "I couldn't find the Linear issue for this pull request";
 /// the repositories whose origin the pull request is in.
 pub(super) async fn open(hook: &Hook, feedback: Feedback, head: Head, names: &[&str]) {
     let pr_url = &feedback.pr_url;
-    let Some(issue) = find_issue(hook, &feedback, &head).await else {
+    let Some(issue) = find_issue(&hook.sessions, pr_url, &feedback.pr_body, &head.branch).await
+    else {
         tracing::info!(
             "github {pr_url} on {}: no Linear issue in its description or branch",
             head.branch
@@ -42,7 +46,7 @@ pub(super) async fn open(hook: &Hook, feedback: Feedback, head: Head, names: &[&
         return;
     };
     let identifier = issue["identifier"].as_str().unwrap_or_default();
-    let repo = repo_for(hook, issue["id"].as_str().unwrap_or_default(), names);
+    let repo = repo_for(&hook.store, issue["id"].as_str().unwrap_or_default(), names);
     let opening = Opening {
         issue: &issue,
         repo,
@@ -69,13 +73,19 @@ pub(super) async fn open(hook: &Hook, feedback: Feedback, head: Head, names: &[&
     }
 }
 
-/// The first of the pull request's issue keys that Linear knows.
-async fn find_issue(hook: &Hook, feedback: &Feedback, head: &Head) -> Option<Value> {
-    for key in issue_keys(&feedback.pr_body, &head.branch) {
-        match hook.sessions.issue_by_key(&key).await {
+/// The first of the issue keys of the pull request at `pr_url`, from its description `body` and
+/// head `branch`, that Linear knows.
+pub(super) async fn find_issue(
+    sessions: &ReviewSessions,
+    pr_url: &str,
+    body: &str,
+    branch: &str,
+) -> Option<Value> {
+    for key in issue_keys(body, branch) {
+        match sessions.issue_by_key(&key).await {
             Ok(Some(issue)) => return Some(issue),
             Ok(None) => {}
-            Err(e) => tracing::info!("github {}: issue {key}: {e:#}", feedback.pr_url),
+            Err(e) => tracing::info!("github {pr_url}: issue {key}: {e:#}"),
         }
     }
     None
@@ -83,8 +93,8 @@ async fn find_issue(hook: &Hook, feedback: &Feedback, head: &Head) -> Option<Val
 
 /// The repository the new session works in: the one another session of the issue works in,
 /// when it is among `names`, else the first of them.
-fn repo_for(hook: &Hook, issue_id: &str, names: &[&str]) -> String {
-    let used = hook.store.read(|s| {
+pub(super) fn repo_for(store: &Store, issue_id: &str, names: &[&str]) -> String {
+    let used = store.read(|s| {
         s.sessions
             .values()
             .filter(|r| r.issue_id == issue_id)

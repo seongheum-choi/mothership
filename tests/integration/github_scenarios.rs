@@ -187,7 +187,7 @@ async fn github_feedback_reaches_a_lost_worktree_session(ctx: Ctx) -> Result<()>
 
 /// The owner's line comment mentioning the agent on pull request `number` of `o/r`, whose head
 /// is `head` and whose description is `body`.
-fn pr_comment(number: u64, head: &str, body: &str, id: u64, text: &str) -> Value {
+pub(crate) fn pr_comment(number: u64, head: &str, body: &str, id: u64, text: &str) -> Value {
     json!({
         "action": "created",
         "repository": {"full_name": "o/r"},
