@@ -1,0 +1,214 @@
+//! Host runs: what a session asks for in `MOTHERSHIP_RUNS`, run outside its sandbox.
+
+use crate::{
+    fake::{HOLD, HOST_COMMAND, HOST_GIT, HOST_RUN, RELEASE},
+    harness::{Ctx, Harness, Setup, eventually, eventually_within, exited, git},
+    scenarios::{Scenario, argv, body, created, flag, issue, prompted, scenarios, stop, thoughts},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{path::Path, time::Duration};
+
+pub const ALL: &[(&str, Scenario)] = scenarios![
+    host_run_answers_a_codex_request,
+    host_run_dies_with_the_turn,
+    host_run_runs_a_repository_command,
+    host_run_rebases_onto_a_changed_claude_dir,
+];
+
+/// How long to wait for what a host run does: a turn's start, the watcher's poll of up to a
+/// second and two more starts of this test binary, which under load outlast the usual 15s.
+const HOST_RUN_PATIENCE: Duration = Duration::from_secs(30);
+
+/// A Codex run the agent asks for in `MOTHERSHIP_RUNS` runs under `HOST_SANDBOX` with a profile
+/// made from the session's rules, Codex's own sandbox off, in the worktree; the answer lands
+/// next to the request, and its start and end show up as thoughts.
+async fn host_run_answers_a_codex_request(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let issue = issue(30, "Review it.");
+    h.mock.add_issue(&issue);
+    let prompt = format!("check {HOST_RUN}");
+    ensure!(h.linear(created("s30", &issue, &prompt)).await? == 200);
+    let response = h
+        .activity_within(HOST_RUN_PATIENCE, "s30", "response", 1)
+        .await?;
+    let worktree = h.home.join(".mothership/worktrees/SH-30");
+    let answer: Value = body(&response)
+        .strip_prefix("Host: ")
+        .and_then(|a| serde_json::from_str(a).ok())
+        .with_context(|| format!("{response}"))?;
+    ensure!(
+        answer == json!({"result": {"findings": [], "cwd": worktree}}),
+        "{answer}"
+    );
+
+    let sandbox = h.calls("sandbox-exec");
+    ensure!(sandbox.len() == 1, "{sandbox:#?}");
+    let profile = sandbox[0]["profile"].as_str().unwrap_or_default();
+    let subpath = |p: &Path| format!("(subpath \"{}\")", p.display());
+    ensure!(
+        profile.contains("(deny file-read* ")
+            && profile.contains(&format!("(allow file-write* {}", subpath(&worktree)))
+            && profile.contains(&subpath(&h.home.join(".codex/sessions")))
+            && !profile.contains(&subpath(&h.home.join(".codex")))
+            && profile.contains("(deny signal)")
+            && profile.contains(&subpath(&h.home.join(".mothership/progress/s30"))),
+        "{profile}"
+    );
+    let codex = h.calls("codex");
+    ensure!(codex.len() == 1, "{codex:#?}");
+    let args: Vec<String> = serde_json::from_value(codex[0]["args"].clone())?;
+    for expected in [
+        "--sandbox",
+        "danger-full-access",
+        "--output-schema",
+        "model_reasoning_effort=\"high\"",
+        worktree.to_str().unwrap_or_default(),
+    ] {
+        ensure!(
+            args.iter().any(|a| a == expected),
+            "{expected} not in {args:#?}"
+        );
+    }
+    ensure!(
+        codex[0]["prompt"]
+            .as_str()
+            .is_some_and(|p| p.contains(&prompt)),
+        "{codex:#?}"
+    );
+    eventually("run thoughts", || {
+        let t = thoughts(&h, "s30");
+        (t.contains(&"Codex run r1 started".to_string())
+            && t.contains(&"Codex run r1 finished".to_string()))
+        .then_some(())
+    })
+    .await
+}
+
+/// Stopping the session kills a Codex run it asked for along with the agent.
+async fn host_run_dies_with_the_turn(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let issue = issue(31, "Review it slowly.");
+    h.mock.add_issue(&issue);
+    let prompt = format!("check {HOST_RUN} {HOLD} {RELEASE}");
+    ensure!(h.linear(created("s31", &issue, &prompt)).await? == 200);
+    let codex = eventually_within(HOST_RUN_PATIENCE, "codex run", || {
+        h.calls("codex").into_iter().next()
+    })
+    .await?;
+    ensure!(h.linear(stop("s31", &issue)).await? == 200);
+    let response = h.activity("s31", "response", 1).await?;
+    ensure!(body(&response) == "Stopped.", "{response}");
+    exited(codex["pid"].as_u64().unwrap_or_default()).await
+}
+
+/// A `git` rebase brings in the `.claude/` the default branch changed, which neither the agent's
+/// sandbox nor any other run may write, and the system prompt says how to ask for one.
+async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let upstream = h.home.join("upstream");
+    let settings = |dir: &std::path::Path, text: &str| -> Result<()> {
+        std::fs::create_dir_all(dir.join(".claude"))?;
+        std::fs::write(dir.join(".claude/settings.json"), text)?;
+        git(dir, &["add", "."])?;
+        git(dir, &["commit", "-qm", text])?;
+        Ok(())
+    };
+    git(&h.home, &["init", "-q", "-b", "main", "upstream"])?;
+    settings(&upstream, "v1")?;
+    let clone = h.home.join("src/app");
+    git(
+        &clone,
+        &["remote", "set-url", "origin", &upstream.to_string_lossy()],
+    )?;
+    // The rebase commits as whoever the clone's own config names.
+    git(&clone, &["config", "user.name", "Test"])?;
+    git(&clone, &["config", "user.email", "test@example.com"])?;
+    let issue = issue(33, "Restack it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s33", &issue, "Start.")).await? == 200);
+    h.activity("s33", "response", 1).await?;
+
+    let worktree = h.home.join(".mothership/worktrees/SH-33");
+    std::fs::write(worktree.join("work.txt"), "work")?;
+    git(&worktree, &["add", "work.txt"])?;
+    git(&worktree, &["commit", "-qm", "work"])?;
+    settings(&upstream, "v2")?;
+    let prompt = format!("restack {HOST_GIT}");
+    ensure!(h.linear(prompted("s33", &issue, &prompt)).await? == 200);
+    let response = h
+        .activity_within(HOST_RUN_PATIENCE, "s33", "response", 2)
+        .await?;
+    let answer: Value = serde_json::from_str(
+        body(&response)
+            .strip_prefix("Host: ")
+            .context("a host answer")?,
+    )?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(std::fs::read_to_string(worktree.join(".claude/settings.json"))? == "v2");
+    let log = git(&worktree, &["log", "--format=%s"])?;
+    ensure!(log == "work\nv2\nv1", "{log}");
+    // A fetch under the session's own rules, then the local run that alone may write `.claude`.
+    let sandbox = h.calls("sandbox-exec");
+    ensure!(sandbox.len() == 2, "{sandbox:#?}");
+    let first = sandbox[0]["profile"].as_str().unwrap_or_default();
+    ensure!(!first.contains("/.claude\""), "{first}");
+    ensure!(sandbox[1]["program"] == "/usr/bin/env", "{sandbox:#?}");
+    let second = sandbox[1]["profile"].as_str().unwrap_or_default();
+    ensure!(second.ends_with("(deny process-fork)\n"), "{second}");
+    let args = argv(&h.prompt_with(&prompt).await?);
+    let system_prompt = flag(&args, "--append-system-prompt")?;
+    ensure!(
+        system_prompt.contains("`{\"kind\": \"git\", \"op\": \"rebase\"}`"),
+        "{system_prompt}"
+    );
+    Ok(())
+}
+
+/// A command the repository names in `repos.json` runs in the worktree when the session asks,
+/// under the session's profile, and the session's system prompt lists it.
+async fn host_run_runs_a_repository_command(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    std::fs::write(
+        h.home.join(".mothership/repos.json"),
+        json!([{
+            "name": "app",
+            "path": h.home.join("src/app"),
+            "commands": {"setup": "echo made > made.txt && echo set up && echo warned >&2"},
+        }])
+        .to_string(),
+    )?;
+    let issue = issue(32, "Set it up.");
+    h.mock.add_issue(&issue);
+    let prompt = format!("prepare {HOST_COMMAND}");
+    ensure!(h.linear(created("s32", &issue, &prompt)).await? == 200);
+    let response = h
+        .activity_within(HOST_RUN_PATIENCE, "s32", "response", 1)
+        .await?;
+    let answer: Value = serde_json::from_str(
+        body(&response)
+            .strip_prefix("Host: ")
+            .context("a host answer")?,
+    )?;
+    let result = answer["result"].as_str().context("a result")?;
+    let log = result
+        .strip_prefix("set up\nwarned\n\nWhole output: ")
+        .context(format!("{result:?}"))?;
+    ensure!(log.starts_with(&*h.home.to_string_lossy()), "{log}");
+    ensure!(std::fs::read_to_string(log)? == "set up\nwarned\n");
+    let worktree = h.home.join(".mothership/worktrees/SH-32");
+    ensure!(std::fs::read_to_string(worktree.join("made.txt"))? == "made\n");
+    let sandbox = h.calls("sandbox-exec");
+    ensure!(
+        sandbox.len() == 1 && sandbox[0]["program"] == "/bin/sh",
+        "{sandbox:#?}"
+    );
+    let args = argv(&h.prompt_with(&prompt).await?);
+    let system_prompt = flag(&args, "--append-system-prompt")?;
+    ensure!(
+        system_prompt
+            .contains("- `setup`: `echo made > made.txt && echo set up && echo warned >&2`"),
+        "{system_prompt}"
+    );
+    Ok(())
+}

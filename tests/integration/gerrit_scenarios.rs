@@ -4,18 +4,12 @@
 use crate::{
     gerrit,
     harness::{Ctx, GERRIT_TOKEN, GERRIT_TRUSTED, Harness, Setup, Skipped, eventually},
-    scenarios::{Scenario, argv, created, flag, issue},
+    scenarios::{Scenario, argv, created, flag, issue, scenarios},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio};
 use tokio::io::AsyncWriteExt;
-
-macro_rules! scenarios {
-    ($($name:ident),* $(,)?) => {
-        &[$((stringify!($name), (|ctx| Box::pin($name(ctx))) as Scenario)),*]
-    };
-}
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
     gerrit_sessions_push_for_review_and_reply,

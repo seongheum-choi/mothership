@@ -3,13 +3,23 @@
 //! also play `claude`, `codex` and `gh` when it is started under those names.
 
 mod cli_scenarios;
+mod codex_scenarios;
 mod fake;
 mod gerrit;
 mod gerrit_scenarios;
+mod github_scenarios;
 mod harness;
+mod host_run_scenarios;
+mod linear_background_scenarios;
+mod linear_sandbox_scenarios;
+mod linear_scenarios;
+mod linear_worktree_scenarios;
 mod mock;
+mod model_scenarios;
+mod reload_scenarios;
 mod scenarios;
 mod trust_scenarios;
+mod zulip_scenarios;
 
 use scenarios::Scenario;
 use std::{
@@ -78,8 +88,17 @@ impl Args {
 }
 
 fn selected(filter: Option<&str>) -> impl Iterator<Item = &'static (&'static str, Scenario)> {
-    scenarios::ALL
+    linear_scenarios::ALL
         .iter()
+        .chain(linear_sandbox_scenarios::ALL)
+        .chain(linear_worktree_scenarios::ALL)
+        .chain(linear_background_scenarios::ALL)
+        .chain(github_scenarios::ALL)
+        .chain(zulip_scenarios::ALL)
+        .chain(reload_scenarios::ALL)
+        .chain(model_scenarios::ALL)
+        .chain(codex_scenarios::ALL)
+        .chain(host_run_scenarios::ALL)
         .chain(gerrit_scenarios::ALL)
         .chain(trust_scenarios::ALL)
         .chain(cli_scenarios::ALL)

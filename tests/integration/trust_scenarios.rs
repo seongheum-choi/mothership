@@ -3,16 +3,10 @@
 
 use crate::{
     harness::{Ctx, Harness, Setup, ZULIP_TOKEN, eventually},
-    scenarios::{Scenario, body, created, issue, mentioned, prompted},
+    scenarios::{Scenario, body, created, issue, mentioned, prompted, scenarios},
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-
-macro_rules! scenarios {
-    ($($name:ident),* $(,)?) => {
-        &[$((stringify!($name), (|ctx| Box::pin($name(ctx))) as Scenario)),*]
-    };
-}
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
     linear_untrusted_callers_start_nothing,
