@@ -39,6 +39,15 @@ impl Vars {
         })
     }
 
+    /// The CLI in `key`, `default` when unset (see [`check_cli`]).
+    pub(super) fn cli(&self, key: &str, default: &str, user_home: &Path) -> Result<String> {
+        check_cli(
+            key,
+            self.get(key).unwrap_or_else(|| default.into()),
+            user_home,
+        )
+    }
+
     /// The comma-separated list in `key` (see [`parse_list`]), empty when unset.
     pub(super) fn list(&self, key: &str) -> Vec<String> {
         self.get(key).map_or_default(|l| parse_list(&l))
@@ -60,6 +69,20 @@ impl Vars {
             })
             .collect()
     }
+}
+
+/// A CLI setting is a name looked for on `PATH` or an absolute path, `~/` standing for the
+/// user's home. A relative path with a `/` would be found from mothership's directory by the
+/// check but from the turn's by the spawn.
+fn check_cli(key: &str, value: String, user_home: &Path) -> Result<String> {
+    let value = match value.strip_prefix("~/") {
+        Some(rest) => user_home.join(rest).display().to_string(),
+        None => value,
+    };
+    if value.contains('/') && !Path::new(&value).is_absolute() {
+        bail!("{key} must be a name found on PATH or an absolute path, not {value:?}");
+    }
+    Ok(value)
 }
 
 /// The value of `key` in an environment list: the last one, as a process given the list in
@@ -157,8 +180,24 @@ fn parse_env(text: &str) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{last_value, parse_env, parse_home_entries, parse_list, parse_paths};
+    use super::{check_cli, last_value, parse_env, parse_home_entries, parse_list, parse_paths};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_cli_is_a_name_or_an_absolute_path() {
+        let home = Path::new("/nonexistent/me");
+        let cli = |value: &str| check_cli("CLAUDE_BIN", value.into(), home);
+        assert_eq!(cli("claude").unwrap(), "claude");
+        assert_eq!(cli("/usr/bin/claude").unwrap(), "/usr/bin/claude");
+        assert_eq!(
+            cli("~/.local/bin/claude").unwrap(),
+            "/nonexistent/me/.local/bin/claude"
+        );
+        for relative in ["bin/claude", "./claude", "../claude", "~other/claude"] {
+            let err = cli(relative).unwrap_err();
+            assert!(err.to_string().starts_with("CLAUDE_BIN must be"), "{err}");
+        }
+    }
 
     #[test]
     fn the_last_value_of_a_key_wins() {

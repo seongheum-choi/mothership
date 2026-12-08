@@ -141,9 +141,9 @@ impl Config {
                 .get("WORKTREES_DIR")
                 .map_or_else(|| home.join("worktrees"), PathBuf::from),
             agent: AgentConfig {
-                claude_bin: vars.get("CLAUDE_BIN").unwrap_or_else(|| "claude".into()),
-                codex_bin: vars.get("CODEX_BIN").unwrap_or_else(|| "codex".into()),
-                mise_bin: vars.get("MISE_BIN").unwrap_or_else(|| "mise".into()),
+                claude_bin: vars.cli("CLAUDE_BIN", "claude", &user_home)?,
+                codex_bin: vars.cli("CODEX_BIN", "codex", &user_home)?,
+                mise_bin: vars.cli("MISE_BIN", "mise", &user_home)?,
                 chat_permission_mode: vars
                     .get("CHAT_PERMISSION_MODE")
                     .unwrap_or_else(|| "auto".into()),

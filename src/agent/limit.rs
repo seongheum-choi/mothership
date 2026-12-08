@@ -16,19 +16,26 @@ pub fn applies(configured: Runner, resets_at: u64, now: u64) -> bool {
 pub const PINNED: &str = "This session is pinned to Claude Code with `[runner=claude]`, so it \
      does not move to Codex. Reply with `[runner=default]` or `[runner=codex]` to let it.";
 
-/// Where the CLI `bin` is: a path to a file, or a name found on `path`, the `PATH` the agent
-/// process gets, so the check sees what the launch will. `None` falls back to this process's
-/// `PATH`, which the agent inherits when `AGENT_ENV` sets none.
+/// Where the CLI `bin` is: a path to an executable file, or a name found on `path`, the `PATH`
+/// the agent process gets, so the check sees what the launch will. `None` falls back to this
+/// process's `PATH`, which the agent inherits when nothing sets one. Like `execvp`, a file
+/// without an execute bit is skipped, so it does not hide a runnable one later on `PATH`.
 pub fn locate(bin: &str, path: Option<&str>) -> Option<PathBuf> {
     if bin.contains('/') {
-        return Path::new(bin).is_file().then(|| PathBuf::from(bin));
+        return executable(Path::new(bin)).then(|| PathBuf::from(bin));
     }
     let path = path
         .map(OsString::from)
         .or_else(|| std::env::var_os("PATH"))?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(bin))
-        .find(|file| file.is_file())
+        .find(|file| executable(file))
+}
+
+/// A file, through links, that someone may execute.
+fn executable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The reset to keep when a turn reports one at `reported`: the later of the two. Two sessions
@@ -111,6 +118,61 @@ mod tests {
         assert!(locate("sh", Some("/nowhere")).is_none());
         // A path to a file is not looked for on any `PATH`.
         assert!(locate("/bin/sh", Some("/nowhere")).is_some());
+    }
+
+    /// A fresh directory holding `name`s: an executable `run`, a plain `doc` or a dangling link.
+    fn dir_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("mothership-locate-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, kind) in files {
+            let at = dir.join(file);
+            if *kind == "link" {
+                std::os::unix::fs::symlink(dir.join("nowhere"), &at).unwrap();
+            } else {
+                std::fs::write(&at, "#!/bin/sh\n").unwrap();
+                let mode = if *kind == "run" { 0o755 } else { 0o644 };
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn takes_the_first_executable_on_path() {
+        let first = dir_with("first", &[("claude", "run")]);
+        let later = dir_with("later", &[("claude", "run")]);
+        let path = format!("{}:{}", first.display(), later.display());
+        // A directory put in front, as the reply wrappers' are, wins.
+        assert_eq!(locate("claude", Some(&path)), Some(first.join("claude")));
+        assert_eq!(
+            locate("claude", Some(&later.display().to_string())),
+            Some(later.join("claude"))
+        );
+        for dir in [first, later] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn skips_what_cannot_run() {
+        let plain = dir_with("plain", &[("claude", "doc")]);
+        let dangling = dir_with("dangling", &[("claude", "link")]);
+        let runnable = dir_with("runnable", &[("claude", "run")]);
+        let path = [&plain, &dangling, &runnable]
+            .map(|d| d.display().to_string())
+            .join(":");
+        assert_eq!(locate("claude", Some(&path)), Some(runnable.join("claude")));
+        for dir in [&plain, &dangling] {
+            let file = dir.join("claude").display().to_string();
+            assert!(locate(&file, None).is_none(), "{file}");
+            assert!(locate("claude", Some(&dir.display().to_string())).is_none());
+        }
+        for dir in [plain, dangling, runnable] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

@@ -88,6 +88,8 @@ pub fn claude() -> ExitCode {
         record(&json!({
             "tool": "claude",
             "pid": pid,
+            // The path mothership ran, to tell copies on `PATH` apart.
+            "argv0": std::env::args().next(),
             "cwd": cwd,
             "args": args,
             "resume": resume,

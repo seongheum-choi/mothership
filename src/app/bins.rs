@@ -22,10 +22,22 @@ impl App {
         limit::locate(&self.cfg.agent.codex_bin, self.agent_path().as_deref())
     }
 
-    /// The `PATH` agent processes get, when `AGENT_ENV` carries one. Without it they inherit this
-    /// process's, which [`limit::locate`] falls back to.
+    /// The `PATH` agent processes get: the reply wrappers' directories (see
+    /// [`Self::bin_dirs`]) in front of `AGENT_ENV`'s `PATH`, or of this process's without one.
+    /// `None` when neither changes it, so agents inherit this process's, which
+    /// [`limit::locate`] falls back to. The launch and every lookup take it from here.
     pub fn agent_path(&self) -> Option<String> {
-        crate::config::last_value(&self.cfg.agent_env, "PATH").map(str::to_owned)
+        let path = crate::config::last_value(&self.cfg.agent_env, "PATH").map(str::to_owned);
+        let bin_dirs = self.bin_dirs();
+        if bin_dirs.is_empty() {
+            return path;
+        }
+        let mut dirs: Vec<String> = bin_dirs.iter().map(|d| d.display().to_string()).collect();
+        dirs.push(
+            path.or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_default(),
+        );
+        Some(dirs.join(":"))
     }
 
     /// What a Claude Code turn spawns: `CLAUDE_BIN` found like [`Self::codex_bin`], so the check
