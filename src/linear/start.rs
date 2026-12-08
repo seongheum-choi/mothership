@@ -16,8 +16,8 @@ pub(super) async fn start_turn(
     let field = |k: &str| issue[k].as_str().unwrap_or_default().to_string();
     let opening = app.store.update(|s| {
         let rec = s.sessions.entry(sid.to_string()).or_default();
-        let opening = rec.issue_id.is_empty();
-        if opening {
+        let fresh = rec.issue_id.is_empty();
+        if fresh {
             *rec = SessionRec {
                 issue_id: field("id"),
                 identifier: field("identifier"),
@@ -27,6 +27,8 @@ pub(super) async fn start_turn(
                 ..std::mem::take(rec)
             };
         }
+        // A session opened for a pull request is recorded before its first prompt comes here.
+        let opening = fresh || (rec.pull_request.is_some() && rec.prompted_at == 0);
         rec.prompted_at = crate::store::now_secs();
         rec.closed = false;
         opening

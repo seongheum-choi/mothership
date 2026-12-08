@@ -11,6 +11,7 @@
 mod device;
 mod feedback;
 mod guard;
+mod linear_review;
 mod open;
 mod prompt;
 mod reply;
