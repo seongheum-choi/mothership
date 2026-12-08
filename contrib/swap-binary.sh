@@ -6,7 +6,7 @@
 # `keep_previous` copies the binary to `<bin>.prev` before the build, because `bin` may be the
 # build output itself. If `/status` does not report the new commit within `answer_timeout`
 # seconds, `.prev` goes back in place, so a binary that dies at start does not leave the instance
-# down.
+# down. A binary that answers but cannot find a CLI it needs (`missing_bins`) is warned about.
 #
 # Inputs: bin, commit, status_url, answer_timeout; `keep_previous` needs only bin.
 # `swap_binary <new binary>` returns 0 once the new commit answers and 1 otherwise, whether or
@@ -37,6 +37,17 @@ keep_previous() {
     if [[ -e $bin ]]; then cp "$bin" "$bin.prev"; else rm -f "$bin.prev"; fi
 }
 
+# Warns when `/status` names CLIs the instance cannot find. No rollback: the cause is `.env` or
+# the machine, not the binary, so the previous one would fail the same way.
+warn_missing_bins() {
+    local bins
+    bins=$(curl -fsS "$status_url" 2>/dev/null | grep -o '"missing_bins":\[[^]]*\]' || true)
+    bins=${bins#\"missing_bins\":}
+    if [[ -n $bins && $bins != '[]' ]]; then
+        echo "warning: mothership cannot find $bins; turns that need them fail until .env names them" >&2
+    fi
+}
+
 swap_binary() {
     local new=$1 previous
     # What the running binary reports, so the rollback can check it is the one answering again.
@@ -45,6 +56,7 @@ swap_binary() {
     restart || true
     if answers "\"commit\":\"$commit\""; then
         echo "deployed $commit to $bin"
+        warn_missing_bins
         return 0
     fi
     echo "$bin was replaced, but $status_url does not report commit $commit within ${answer_timeout}s; its last log lines: $(logs)" >&2

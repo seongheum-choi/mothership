@@ -53,7 +53,7 @@ impl<S: Surface> Turn<'_, S> {
             )?),
             Runner::Claude => None,
         };
-        let mut agent = Agent::spawn(&app.cfg.agent, &launch, codex)?;
+        let mut agent = Agent::spawn(&app.claude_bin(), &launch, codex)?;
         agent.send(prompt).await?;
         let mut relay = Relay::default();
         let mut tick = tokio::time::interval(Duration::from_secs(1));

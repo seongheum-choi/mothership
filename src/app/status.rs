@@ -1,5 +1,5 @@
-//! `/status`: whether the instance is busy or draining, its running turns, and the runner and
-//! model defaults in effect, for callers on this machine only.
+//! `/status`: whether the instance is busy or draining, its running turns, the runner and
+//! model defaults in effect and the CLIs it cannot find, for callers on this machine only.
 
 use super::App;
 use crate::session::Activity;
@@ -41,6 +41,8 @@ pub(super) async fn status(
         "commit": option_env!("MOTHERSHIP_COMMIT"),
         "runner": app.runner(),
         "claude_limited_until": app.claude_limited_until(),
+        // Read by `contrib/swap-binary.sh`, which warns after a deploy while this is not empty.
+        "missing_bins": app.missing_bins().into_iter().map(|(key, _)| key).collect::<Vec<_>>(),
         "model": models.model,
         "fallback_model": models.fallback_model,
         "effort": models.effort,

@@ -24,6 +24,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     linear_prompt_joins_the_running_turn,
     linear_stop_kills_the_agent,
     linear_agent_that_never_starts_is_stopped,
+    missing_claude_bin_shows_before_a_turn,
 ];
 
 /// Delegation starts a turn in the issue's worktree, on Linear's branch name, moves the issue
@@ -335,4 +336,36 @@ async fn linear_agent_that_never_starts_is_stopped(ctx: Ctx) -> Result<()> {
         .context("fake agent call")?;
     exited(call["pid"].as_u64().context("fake agent pid")?).await?;
     tool_exited(call["tool_pid"].as_u64().context("fake tool pid")?).await
+}
+
+/// A `CLAUDE_BIN` that names no file is logged at startup and shown on `/status`, and a turn
+/// that fails on it says which setting to fix. A missing `CODEX_BIN` is not reported while Codex
+/// is not the default runner.
+async fn missing_claude_bin_shows_before_a_turn(ctx: Ctx) -> Result<()> {
+    let env = vec![
+        ("CLAUDE_BIN", "/nonexistent/claude".into()),
+        ("CODEX_BIN", "/nonexistent/codex".into()),
+    ];
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            env,
+            ..Setup::default()
+        },
+    )
+    .await?;
+    let status = h.status().await?;
+    ensure!(status["missing_bins"] == json!(["CLAUDE_BIN"]), "{status}");
+    h.logged(r#"CLAUDE_BIN "/nonexistent/claude" is neither a file"#)
+        .await?;
+
+    let issue = issue(24, "Fix it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s24", &issue, "context of SH-24")).await? == 200);
+    let error = h.activity("s24", "error", 1).await?;
+    ensure!(
+        body(&error).contains("spawning /nonexistent/claude (CLAUDE_BIN in mothership's .env)"),
+        "{error}"
+    );
+    Ok(())
 }

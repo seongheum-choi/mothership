@@ -2,6 +2,7 @@
 //! in `status.rs`.
 
 mod agent;
+mod bins;
 mod router;
 mod status;
 mod tmp;
@@ -55,6 +56,8 @@ pub struct App {
     workspace_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// New turns wait for a restart instead of starting (SIGUSR1, until SIGUSR2).
     draining: AtomicBool,
+    /// The settings whose CLI was missing at the last look, so each is logged once.
+    missing_bins: Mutex<Vec<&'static str>>,
 }
 
 impl App {
@@ -90,7 +93,7 @@ impl App {
             .map(|gerrit| Gerrit::new(gerrit, &live.repos(), &cfg.home).map(Arc::new))
             .transpose()
             .context("setting up Gerrit")?;
-        Ok(Arc::new(Self {
+        let app = Arc::new(Self {
             live,
             http: reqwest::Client::new(),
             store,
@@ -108,8 +111,11 @@ impl App {
             )),
             workspace_locks: Mutex::default(),
             draining: AtomicBool::new(false),
+            missing_bins: Mutex::default(),
             cfg,
-        }))
+        });
+        app.check_bins();
+        Ok(app)
     }
 
     /// The repositories in effect now; hold on to the list for a consistent view.
@@ -122,9 +128,12 @@ impl App {
     }
 
     /// Picks up changes to `repos.json` and `.env` before an event is routed, so the next turn
-    /// sees them. GitHub origins and Gerrit projects follow a changed repository list.
+    /// sees them. GitHub origins and Gerrit projects follow a changed repository list. The CLIs
+    /// are looked for again too, since one can go missing without a settings change.
     pub fn refresh(&self) {
-        let Some(repos) = self.live.refresh() else {
+        let repos = self.live.refresh();
+        self.check_bins();
+        let Some(repos) = repos else {
             return;
         };
         warn_without_gerrit(&repos, self.cfg.review, self.cfg.gerrit.is_some());
@@ -159,26 +168,6 @@ impl App {
         let resets_at = self.store.read(|s| s.claude_resets_at)?;
         let applies = limit::applies(decided, resets_at, crate::store::now_secs());
         (applies && self.codex_installed()).then_some(resets_at)
-    }
-
-    /// Whether a turn that hit Claude Code's usage limit can move to Codex: `CODEX_BIN` is there
-    /// (see [`Self::codex_bin`]) and `HOST_SANDBOX` to confine it (see
-    /// [`crate::host::codex_runner`]).
-    pub fn codex_installed(&self) -> bool {
-        self.cfg.agent.host_sandbox.is_some() && self.codex_bin().is_some()
-    }
-
-    /// Where `CODEX_BIN` is: a path to a file, or a name found on the `PATH` the agent would run
-    /// with, not this process's. Every use of the binary, running it or letting a sandbox read
-    /// it, takes it from here, so they cannot disagree.
-    pub fn codex_bin(&self) -> Option<PathBuf> {
-        limit::locate(&self.cfg.agent.codex_bin, self.agent_path().as_deref())
-    }
-
-    /// The `PATH` agent processes get, when `AGENT_ENV` carries one. Without it they inherit this
-    /// process's, which [`limit::locate`] falls back to.
-    pub fn agent_path(&self) -> Option<String> {
-        crate::config::last_value(&self.cfg.agent_env, "PATH").map(str::to_owned)
     }
 
     /// The instance's model defaults as of the last [`Self::refresh`]; every entry point that

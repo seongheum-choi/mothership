@@ -5,7 +5,7 @@ use super::{Event, Launch};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-pub(super) fn command(bin: &str, launch: &Launch) -> Command {
+pub(super) fn command(bin: &std::path::Path, launch: &Launch) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
         "-p",
