@@ -100,15 +100,8 @@ impl App {
                 std::env::var("GIT_CONFIG_COUNT").ok(),
             );
         }
-        let bin_dirs = self.bin_dirs();
-        if !bin_dirs.is_empty() {
-            let path = crate::config::last_value(&env, "PATH")
-                .map(str::to_owned)
-                .or_else(|| std::env::var("PATH").ok())
-                .unwrap_or_default();
-            let mut dirs: Vec<String> = bin_dirs.iter().map(|d| d.display().to_string()).collect();
-            dirs.push(path);
-            env.push(("PATH".into(), dirs.join(":")));
+        if let Some(path) = self.agent_path() {
+            env.push(("PATH".into(), path));
         }
         env
     }

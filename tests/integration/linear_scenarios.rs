@@ -25,6 +25,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     linear_stop_kills_the_agent,
     linear_agent_that_never_starts_is_stopped,
     missing_claude_bin_shows_before_a_turn,
+    claude_bin_is_found_where_the_launch_looks,
 ];
 
 /// Delegation starts a turn in the issue's worktree, on Linear's branch name, moves the issue
@@ -367,5 +368,35 @@ async fn missing_claude_bin_shows_before_a_turn(ctx: Ctx) -> Result<()> {
         body(&error).contains("spawning /nonexistent/claude (CLAUDE_BIN in mothership's .env)"),
         "{error}"
     );
+    Ok(())
+}
+
+/// A bare `CLAUDE_BIN` is looked for on the `PATH` the agent gets, the reply wrappers' directory
+/// in front of `AGENT_ENV`'s, and the turn runs the copy found there.
+async fn claude_bin_is_found_where_the_launch_looks(ctx: Ctx) -> Result<()> {
+    let env = vec![
+        ("CLAUDE_BIN", "claude".into()),
+        ("AGENT_ENV", "FAKE_LOG,PATH".into()),
+    ];
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            github: true,
+            env,
+            ..Setup::default()
+        },
+    )
+    .await?;
+    let ahead = h.home.join(".mothership/gh-reply/claude");
+    std::os::unix::fs::symlink(std::env::current_exe()?, &ahead)?;
+    let status = h.status().await?;
+    ensure!(status["missing_bins"] == json!([]), "{status}");
+
+    let issue = issue(25, "Fix it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s25", &issue, "context of SH-25")).await? == 200);
+    h.activity("s25", "response", 1).await?;
+    let call = h.prompt_with("context of SH-25").await?;
+    ensure!(call["argv0"] == ahead.display().to_string(), "{call}");
     Ok(())
 }
