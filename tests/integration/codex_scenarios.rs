@@ -46,7 +46,11 @@ async fn codex_runner_answers_with_thoughts_and_a_response(ctx: Ctx) -> Result<(
     let h = codex_harness(&ctx).await?;
     // A home entry no session may read.
     std::fs::create_dir_all(h.home.join("notes"))?;
-    ensure!(h.status().await?["runner"] == "codex");
+    let status = h.status().await?;
+    ensure!(
+        status["runner"] == "codex" && status["missing_bins"] == json!([]),
+        "{status}"
+    );
     let issue = issue(40, "Fix it.");
     h.mock.add_issue(&issue);
     ensure!(h.linear(created("s40", &issue, "context of SH-40")).await? == 200);

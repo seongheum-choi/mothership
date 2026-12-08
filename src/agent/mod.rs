@@ -10,13 +10,13 @@ pub mod limit;
 
 pub use event::Event;
 
-use crate::{
-    config::AgentConfig,
-    shared::{GitRepo, Runner, limits::Limits},
-};
+use crate::shared::{GitRepo, Runner, limits::Limits};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{path::PathBuf, process::Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout},
@@ -88,10 +88,11 @@ pub struct Agent {
 impl Agent {
     /// Starts `launch`'s runner: Claude Code with mothership's environment and `launch`'s on
     /// top, Codex only as `codex` says.
-    pub fn spawn(cfg: &AgentConfig, launch: &Launch, codex: Option<Confined>) -> Result<Self> {
+    /// `claude` is `CLAUDE_BIN` as found on the agent's `PATH`, or as given when it is not.
+    pub fn spawn(claude: &Path, launch: &Launch, codex: Option<Confined>) -> Result<Self> {
         let (mut cmd, output) = match (launch.runner, codex) {
             (Runner::Claude, _) => {
-                let mut cmd = claude::command(&cfg.claude_bin, launch);
+                let mut cmd = claude::command(claude, launch);
                 cmd.envs(launch.env.iter().cloned());
                 (cmd, Output::Claude(claude::Stream::default()))
             }
@@ -102,6 +103,11 @@ impl Agent {
             (Runner::Codex, None) => anyhow::bail!("a Codex turn starts only confined"),
         };
         let bin = cmd.as_std().get_program().to_string_lossy().into_owned();
+        // The binary can vanish while mothership runs; the failure names the setting to fix.
+        let setting = match launch.runner {
+            Runner::Claude => " (CLAUDE_BIN in mothership's .env)",
+            Runner::Codex => "",
+        };
         let mut child = cmd
             .current_dir(&launch.cwd)
             .env_remove("CLAUDECODE")
@@ -109,7 +115,7 @@ impl Agent {
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .with_context(|| format!("spawning {bin}"))?;
+            .with_context(|| format!("spawning {bin}{setting}"))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().context("agent stdout")?;
         Ok(Self {

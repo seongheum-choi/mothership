@@ -18,10 +18,13 @@ status_url=http://fake/status
 restart() { running=$(cat "$bin" 2>/dev/null || echo dies); }
 curl() {
     [[ $running != dies ]] || return 7
-    echo "{\"status\":\"idle\",\"commit\":\"$running\"}"
+    echo "{\"status\":\"idle\",\"commit\":\"$running\",\"missing_bins\":$missing}"
 }
 logs() { echo "journalctl --user -u fake"; }
 sleep() { :; }
+
+# What `/status` reports as `missing_bins`.
+missing='[]'
 
 # Where the build writes the new binary; the deploy scripts' `bin` may be this very file.
 built=$dir/new
@@ -62,6 +65,11 @@ expect "the failure names where the log is" old0000 dies 1 old0000 "journalctl -
 expect "an old binary that dies too is reported down" dies dies 1 dies "the instance is down"
 expect "the first deploy has nothing to roll back to" - dies 1 dies "no previous binary"
 expect "the first deploy that answers is deployed" - abc1234 0 abc1234 "deployed abc1234"
+
+missing='["CLAUDE_BIN"]'
+expect "a missing CLI is warned about, without a rollback" old0000 abc1234 0 abc1234 \
+    'warning: mothership cannot find ["CLAUDE_BIN"]'
+missing='[]'
 
 built=$bin
 expect "a binary built in place is deployed" old0000 abc1234 0 abc1234 "deployed abc1234"
