@@ -1,11 +1,11 @@
 //! Review feedback that continues a Linear session, from GitHub or Gerrit: a capped number of
 //! prompts per session per hour, and starting the turn.
 
-use crate::{app::App, sessions};
+use crate::linear::ReviewSessions;
 use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -68,7 +68,12 @@ pub struct Prompt<'a> {
 
 /// Starts a turn unless `budget` has paused the session, whose first refusal stops the running
 /// turn and tells the session why. Returns whether the prompt was submitted.
-pub async fn submit(app: &Arc<App>, sid: &str, budget: &Mutex<Budget>, prompt: Prompt<'_>) -> bool {
+pub async fn submit(
+    sessions: &ReviewSessions,
+    sid: &str,
+    budget: &Mutex<Budget>,
+    prompt: Prompt<'_>,
+) -> bool {
     let Prompt {
         source,
         from,
@@ -81,8 +86,7 @@ pub async fn submit(app: &Arc<App>, sid: &str, budget: &Mutex<Budget>, prompt: P
         .take(sid, Instant::now());
     match allowed {
         Allowance::Granted => {
-            sessions::mark_prompted(&app.store, sid);
-            app.linear.submit(app, sid, text, ());
+            sessions.prompt(sid, text);
             true
         }
         Allowance::Denied { notify: false } => {
@@ -95,7 +99,7 @@ pub async fn submit(app: &Arc<App>, sid: &str, budget: &Mutex<Budget>, prompt: P
                 "[{sid}] {PROMPTS_PER_WINDOW} {source} prompts within the hour; pausing {source} \
                  feedback"
             );
-            app.linear.stop(sid, None);
+            sessions.stop(sid);
             let body = format!(
                 "Paused {source} feedback: this session got {PROMPTS_PER_WINDOW} prompts from \
                  {source} within an hour, which looks like the agent answering its own comments. \
@@ -103,7 +107,7 @@ pub async fn submit(app: &Arc<App>, sid: &str, budget: &Mutex<Budget>, prompt: P
                  Prompt here to continue."
             );
             let content = json!({ "type": "error", "body": body });
-            app.linear.surface.activity(app, sid, content, false).await;
+            sessions.activity(sid, content).await;
             false
         }
     }

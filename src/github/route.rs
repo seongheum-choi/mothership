@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     app::App,
+    linear::ReviewSessions,
     review::intake,
     sessions::{self, Found},
 };
@@ -66,7 +67,8 @@ pub(super) async fn handle(app: Arc<App>, feedback: Feedback) {
         ignored: "GitHub comments on this PR",
         text: feedback.prompt(),
     };
-    if intake::submit(&app, &sid, &github.budget, prompt).await {
+    let sessions = ReviewSessions::new(&app);
+    if intake::submit(&sessions, &sid, &github.budget, prompt).await {
         tracing::info!(
             "[{sid}] github {} from @{} on {}",
             feedback.kind.label(),

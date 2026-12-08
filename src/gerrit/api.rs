@@ -4,7 +4,7 @@ use super::{
     event::{Account, Event},
     reply::TAG,
 };
-use crate::{app::App, config::GerritConfig};
+use crate::config::GerritConfig;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
@@ -20,9 +20,8 @@ pub(super) struct Comment {
 }
 
 /// `GET <GERRIT_URL>/a/<path>`, with Gerrit's `)]}'` guard line taken off the JSON.
-async fn get(app: &App, cfg: &GerritConfig, path: &str) -> Result<Value> {
-    let res = app
-        .http
+async fn get(http: &reqwest::Client, cfg: &GerritConfig, path: &str) -> Result<Value> {
+    let res = http
         .get(format!("{}/a/{path}", cfg.url))
         .basic_auth(&cfg.username, Some(&cfg.http_password))
         .send()
@@ -39,12 +38,12 @@ async fn get(app: &App, cfg: &GerritConfig, path: &str) -> Result<Value> {
 
 /// The comments of the review `event` announced, or `None` when it is the agent's own.
 pub(super) async fn review(
-    app: &App,
+    http: &reqwest::Client,
     cfg: &GerritConfig,
     event: &Event,
 ) -> Result<Option<Vec<Comment>>> {
-    let messages = get(app, cfg, &format!("changes/{}/messages", event.number)).await?;
-    let comments = get(app, cfg, &format!("changes/{}/comments", event.number)).await?;
+    let messages = get(http, cfg, &format!("changes/{}/messages", event.number)).await?;
+    let comments = get(http, cfg, &format!("changes/{}/comments", event.number)).await?;
     Ok(select(&messages, &comments, event))
 }
 
