@@ -33,7 +33,7 @@ pub(super) async fn start_turn(
     });
     let linear = &app.linear.surface;
     let mut lookup = IssueLookup::new(issue["id"].as_str().unwrap_or_default());
-    let directives = choice::record(app, sid, request.unwrap_or_default());
+    let directives = choice::record(&app.store, sid, request.unwrap_or_default());
     // A refused directive comes back corrected in a new reply, so keeping the refused one too
     // would give the agent the request twice. The opening prompt is kept all the same: Linear's
     // issue context comes only with it.

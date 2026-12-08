@@ -93,12 +93,14 @@ impl App {
             .map(|gerrit| Gerrit::new(gerrit, &live.repos(), &cfg.home).map(Arc::new))
             .transpose()
             .context("setting up Gerrit")?;
+        let http = reqwest::Client::new();
         let app = Arc::new(Self {
             live,
-            http: reqwest::Client::new(),
+            zulip: (cfg.zulip.clone())
+                .map(|z| Arc::new(Registry::new(Zulip::new(z, http.clone())))),
+            http,
             store,
             linear: Arc::new(Registry::new(Linear::default())),
-            zulip: cfg.zulip.as_ref().map(|_| Arc::new(Registry::new(Zulip))),
             github,
             github_user: cfg.github_app.clone().map(UserToken::new),
             gerrit,

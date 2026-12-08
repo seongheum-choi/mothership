@@ -40,6 +40,7 @@ impl LinearConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct ZulipConfig {
     pub site: String,
     pub bot_email: String,

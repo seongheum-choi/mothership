@@ -2,10 +2,9 @@
 //! so the turns that start after the message run with them.
 
 use crate::{
-    app::App,
     directive,
     shared::{EFFORTS, Runner},
-    store::{Replaced, SessionRec},
+    store::{Replaced, SessionRec, Store},
 };
 
 /// What one message's directive does to a field.
@@ -74,14 +73,13 @@ fn parse(text: &str) -> Result<Directives, String> {
 
 /// Records the directives in `text` on the session, for the turns that start after it. A bad
 /// one changes nothing and comes back as the problem to report.
-pub fn record(app: &App, key: &str, text: &str) -> Result<(), String> {
+pub fn record(store: &Store, key: &str, text: &str) -> Result<(), String> {
     let directives = parse(text)?;
     if directives == Directives::default() {
         return Ok(());
     }
     tracing::info!("[{key}] directives: {directives:?}");
-    app.store
-        .update(|s| apply(s.sessions.entry(key.to_string()).or_default(), directives));
+    store.update(|s| apply(s.sessions.entry(key.to_string()).or_default(), directives));
     Ok(())
 }
 
