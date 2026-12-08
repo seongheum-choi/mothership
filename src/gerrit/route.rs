@@ -1,28 +1,19 @@
 //! Which session a Gerrit review continues, and starting its turn.
 
-use super::{api, event::Event, event::mentions, prompt::prompt};
+use super::{Hook, api, event::Event, event::mentions, prompt::prompt};
 use crate::{
-    app::App,
     review::intake,
     sessions::{self, Found},
 };
 use std::sync::Arc;
 
-pub(super) async fn handle(app: Arc<App>, event: Event) {
-    let cfg = app
-        .cfg
-        .gerrit
-        .as_ref()
-        .expect("gerrit handler runs only when enabled");
-    let gerrit = app
-        .gerrit
-        .as_ref()
-        .expect("gerrit handler runs only when enabled");
+pub(super) async fn handle(hook: Arc<Hook>, event: Event) {
+    let (cfg, gerrit) = (&hook.cfg, &hook.gerrit);
     let change = &event.url;
     let topic = &event.topic;
     let projects = gerrit.projects();
     let names = projects.names(&event.project);
-    let found = app
+    let found = hook
         .store
         .read(|s| sessions::for_topic(&s.sessions, topic, &names));
     let sid = match found {
@@ -36,7 +27,7 @@ pub(super) async fn handle(app: Arc<App>, event: Event) {
             return;
         }
     };
-    let comments = match api::review(&app, cfg, &event).await {
+    let comments = match api::review(&hook.http, cfg, &event).await {
         Ok(Some(comments)) => comments,
         Ok(None) => {
             tracing::debug!("[{sid}] gerrit {change}: the agent's own reply, ignored");
@@ -64,7 +55,7 @@ pub(super) async fn handle(app: Arc<App>, event: Event) {
         ignored: &ignored,
         text: prompt(&event, &comments),
     };
-    if intake::submit(&app, &sid, &gerrit.budget, prompt).await {
+    if intake::submit(&hook.sessions, &sid, &gerrit.budget, prompt).await {
         tracing::info!(
             "[{sid}] gerrit review from {} on {change} ({} comments)",
             event.author.label(),

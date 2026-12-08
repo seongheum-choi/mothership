@@ -111,6 +111,7 @@ impl GitHubAppConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct GerritConfig {
     /// `GERRIT_URL` without trailing slashes, such as `https://gerrit.example.com`.
     pub url: String,

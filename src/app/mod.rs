@@ -2,6 +2,7 @@
 //! in `status.rs`.
 
 mod agent;
+mod router;
 mod status;
 mod tmp;
 
@@ -22,7 +23,6 @@ use crate::{
     zulip::Zulip,
 };
 use anyhow::{Context, Result};
-use axum::{Router, routing::get};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -46,7 +46,7 @@ pub struct App {
     pub github: Option<GitHub>,
     /// The GitHub App user token agents get as `GH_TOKEN`, when `GITHUB_APP_CLIENT_ID` is set.
     pub github_user: Option<UserToken>,
-    pub gerrit: Option<Gerrit>,
+    pub gerrit: Option<Arc<Gerrit>>,
     /// Where each session's `TMPDIR` is.
     pub tmp: TmpRoot,
     /// What `sandbox` runs start their containers through, and whether mothership started it.
@@ -87,7 +87,7 @@ impl App {
         let gerrit = cfg
             .gerrit
             .as_ref()
-            .map(|gerrit| Gerrit::new(gerrit, &live.repos(), &cfg.home))
+            .map(|gerrit| Gerrit::new(gerrit, &live.repos(), &cfg.home).map(Arc::new))
             .transpose()
             .context("setting up Gerrit")?;
         Ok(Arc::new(Self {
@@ -110,22 +110,6 @@ impl App {
             draining: AtomicBool::new(false),
             cfg,
         }))
-    }
-
-    pub fn router(self: &Arc<Self>) -> Router {
-        let mut router = Router::new()
-            .route("/status", get(status::status))
-            .merge(crate::linear::routes());
-        if self.zulip.is_some() {
-            router = router.merge(crate::zulip::routes());
-        }
-        if self.github.is_some() {
-            router = router.merge(crate::github::routes());
-        }
-        if self.gerrit.is_some() {
-            router = router.merge(crate::gerrit::routes());
-        }
-        router.with_state(self.clone())
     }
 
     /// The repositories in effect now; hold on to the list for a consistent view.

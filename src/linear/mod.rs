@@ -12,6 +12,7 @@ mod oauth;
 mod pin;
 mod pr;
 mod prerouting;
+mod review_sessions;
 mod routing;
 mod start;
 mod thread;
@@ -20,6 +21,7 @@ mod worktree;
 
 pub use create::Opening;
 pub use mcp::config as mcp_config;
+pub use review_sessions::ReviewSessions;
 pub use start::release;
 
 use crate::{

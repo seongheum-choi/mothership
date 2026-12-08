@@ -14,7 +14,9 @@ mod prompt;
 mod reply;
 mod route;
 
-use crate::{app::App, config::GerritConfig, repos::Repo, review::intake::Budget};
+use crate::{
+    config::GerritConfig, linear::ReviewSessions, repos::Repo, review::intake::Budget, store::Store,
+};
 use anyhow::Result;
 use axum::{
     Router,
@@ -72,14 +74,26 @@ impl Gerrit {
     }
 }
 
-pub fn routes() -> Router<Arc<App>> {
-    Router::new().route("/gerrit-webhook", post(webhook))
+/// What a Gerrit review reaches of the instance; the composition root (`app/`) builds it.
+pub struct Hook {
+    pub cfg: GerritConfig,
+    pub gerrit: Arc<Gerrit>,
+    pub http: reqwest::Client,
+    /// The sessions, for the one a topic continues.
+    pub store: Arc<Store>,
+    pub sessions: ReviewSessions,
+    /// Picks up changes to the repository list before a review is routed.
+    pub refresh: Box<dyn Fn() + Send + Sync>,
 }
 
-async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    let (Some(cfg), Some(gerrit)) = (&app.cfg.gerrit, &app.gerrit) else {
-        return StatusCode::NOT_FOUND;
-    };
+pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
+    Router::new()
+        .route("/gerrit-webhook", post(webhook))
+        .with_state(Arc::new(hook))
+}
+
+async fn webhook(State(hook): State<Arc<Hook>>, headers: HeaderMap, body: Bytes) -> StatusCode {
+    let (cfg, gerrit) = (&hook.cfg, &hook.gerrit);
     let Some(token) = &cfg.webhook_token else {
         return StatusCode::NOT_FOUND;
     };
@@ -97,7 +111,7 @@ async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -
     let Some(event) = Event::parse(&payload) else {
         return StatusCode::OK;
     };
-    app.refresh();
+    (hook.refresh)();
     let watched = !gerrit.projects().names(&event.project).is_empty();
     if let Err(reason) = event.screen(watched, cfg) {
         // Who and where only: the text is untrusted and may be long.
@@ -109,7 +123,7 @@ async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -
         return StatusCode::OK;
     }
     // The REST calls and the turn happen in the background; the hook need not wait for them.
-    tokio::spawn(route::handle(app.clone(), event));
+    tokio::spawn(route::handle(Arc::clone(&hook), event));
     StatusCode::OK
 }
 
