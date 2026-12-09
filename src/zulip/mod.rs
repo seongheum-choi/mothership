@@ -15,19 +15,22 @@ use api::{Client, Destination};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use conversation::{conversation, strip_mention, topic_context};
 use serde_json::{Value, json};
-use std::{fmt::Write as _, sync::Arc};
+use std::{fmt::Write as _, path::PathBuf, sync::Arc};
 
 const RECEIVED: &str = "eyes";
 const ANSWERED: &str = "check";
 const CONTEXT_MESSAGES: u32 = 50;
 
 /// The Zulip surface: its settings and the HTTP client it posts with, and what its turns read
-/// of the instance.
+/// of the instance's settings and state.
 pub struct Zulip {
     cfg: ZulipConfig,
     http: reqwest::Client,
-    /// The instance's settings: its home, agent name and chat permission mode.
-    instance: Arc<Config>,
+    /// `<home>/zulip-workspaces`, where each conversation's scratch directory is.
+    workspaces: PathBuf,
+    agent_name: String,
+    /// `CHAT_PERMISSION_MODE`, the permission mode chat turns run in.
+    permission_mode: String,
     /// The repositories chat may read, as last reloaded.
     live: Arc<Live>,
     store: Arc<Store>,
@@ -37,14 +40,16 @@ impl Zulip {
     pub fn new(
         cfg: ZulipConfig,
         http: reqwest::Client,
-        instance: Arc<Config>,
+        instance: &Config,
         live: Arc<Live>,
         store: Arc<Store>,
     ) -> Self {
         Self {
             cfg,
             http,
-            instance,
+            workspaces: instance.home.join("zulip-workspaces"),
+            agent_name: instance.agent_name.clone(),
+            permission_mode: instance.agent.chat_permission_mode.clone(),
             live,
             store,
         }

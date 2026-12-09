@@ -3,7 +3,7 @@
 //! once it is synced.
 
 use super::Linear;
-use crate::{config::Config, session::Outcome};
+use crate::session::Outcome;
 use anyhow::Result;
 use serde_json::json;
 
@@ -82,10 +82,6 @@ fn leading_number(tail: &str) -> Option<&str> {
     Some(number)
 }
 
-fn gerrit_url(cfg: &Config) -> Option<&str> {
-    cfg.gerrit.as_ref().map(|g| g.url.as_str())
-}
-
 fn is_name(s: &str) -> bool {
     !s.is_empty() && s.chars().all(is_name_char)
 }
@@ -102,7 +98,7 @@ impl Linear {
     /// Remembers the pull requests and changes in the running turn's interim text of session
     /// `key`.
     pub(super) fn note_pull_requests(&self, key: &str, text: &str) {
-        let found = pull_requests(text, gerrit_url(&self.cfg));
+        let found = pull_requests(text, self.settings.gerrit.as_ref().map(|g| g.url.as_str()));
         if found.is_empty() {
             return;
         }

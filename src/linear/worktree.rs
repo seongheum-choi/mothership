@@ -1,7 +1,7 @@
 //! The session's git worktree: cut on the first turn, remembered, and cut again when it is gone.
 
 use super::Linear;
-use crate::{config::Config, repos::Repo, store::SessionRec, worktree};
+use crate::{repos::Repo, store::SessionRec, worktree};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,6 @@ impl Linear {
     /// first turn and remembered after that.
     pub(super) async fn worktree(
         &self,
-        cfg: &Config,
         key: &str,
         rec: &SessionRec,
         repo: &Repo,
@@ -30,11 +29,19 @@ impl Linear {
                 }
             },
         };
+        let cfg = &self.settings;
         let dir = issue_dir(&cfg.worktrees_dir, &dir_name(rec), &repo.path, &repo.name).await;
         let git_env = crate::config::git_credentials::git_env(cfg.gerrit.as_ref());
         let workspace =
             worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &git_env).await?;
-        if let Some(mise) = crate::host::MiseInstall::of(cfg, &self.api.store, repo) {
+        let mise = crate::host::MiseInstall::of(
+            &cfg.home,
+            &cfg.mise_bin,
+            cfg.gerrit.as_ref(),
+            &self.api.store,
+            repo,
+        );
+        if let Some(mise) = mise {
             mise.start();
         }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);
