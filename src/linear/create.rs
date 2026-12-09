@@ -105,9 +105,9 @@ impl Linear {
 
     /// Whether mothership opened the session `sid` itself, so its `created` webhook starts
     /// nothing: the turn is already under way.
-    pub(super) async fn opened_here(&self, app: &App, sid: &str) -> bool {
+    pub(super) async fn opened_here(&self, sid: &str) -> bool {
         let _guard = self.opening.lock().await;
-        app.store.read(|s| {
+        self.api.store.read(|s| {
             s.sessions
                 .get(sid)
                 .is_some_and(|r| r.pull_request.is_some())

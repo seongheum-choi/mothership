@@ -2,13 +2,12 @@
 
 use super::{Linear, activity::thought};
 use crate::{
-    app::App,
     modes,
     repos::{self, IssueFacts, Ref, Repo},
     session::choice,
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::path::Path;
 
 /// Why a session cannot start its turn yet.
 pub(super) enum Blocked {
@@ -55,22 +54,21 @@ impl Linear {
     /// Settles which repository the session works in, once: later turns keep it.
     pub(super) async fn choose_repo(
         &self,
-        app: &Arc<App>,
+        repos: &[Repo],
         sid: &str,
         issue: &Value,
         request: Option<&str>,
         lookup: &mut IssueLookup<'_>,
     ) -> Result<(), Blocked> {
-        let (current, workspace, branch) = app.store.read(|s| {
+        let (current, workspace, branch) = self.api.store.read(|s| {
             s.sessions
                 .get(sid)
                 .map_or_default(|r| (r.repo.clone(), r.workspace.clone(), r.branch.clone()))
         });
-        let repos = app.repos();
         if let Some(name) = current {
             // Choosing again would leave the old repository's worktree and Claude session under
             // another repository's prompt and sandbox.
-            return match repos::by_name(&repos, &name) {
+            return match repos::by_name(repos, &name) {
                 Some(_) => Ok(()),
                 None => Err(Blocked::Stuck(format!(
                     "This session works in `{name}`, which is no longer in repos.json. Add it \
@@ -80,7 +78,7 @@ impl Linear {
         }
         if (workspace.is_some() || branch.is_some())
             && self
-                .choose_pre_routing(sid, &repos, workspace.as_deref(), branch.as_deref())
+                .choose_pre_routing(sid, repos, workspace.as_deref(), branch.as_deref())
                 .await?
         {
             return Ok(());
@@ -92,7 +90,7 @@ impl Linear {
             Some(&null)
         };
         let facts = issue_facts(routing, issue, request);
-        let choice = repos::select(&repos, &facts).map_err(Blocked::Ask)?;
+        let choice = repos::select(repos, &facts).map_err(Blocked::Ask)?;
         self.settle(sid, choice.repo, &choice.reason).await;
         Ok(())
     }
@@ -103,17 +101,18 @@ impl Linear {
     /// up, so the model labels are not read either.
     pub(super) async fn choose_mode(
         &self,
-        app: &Arc<App>,
+        modes_dir: &Path,
         sid: &str,
         lookup: &mut IssueLookup<'_>,
     ) -> Result<(), Blocked> {
-        if !app
+        if !self
+            .api
             .store
             .read(|s| s.sessions.get(sid).is_some_and(|r| r.mode_pending))
         {
             return Ok(());
         }
-        let all = modes::load_all(&modes::dir(&app.cfg.home)).map_err(|e| {
+        let all = modes::load_all(modes_dir).map_err(|e| {
             Blocked::Stuck(format!(
                 "A mode file is broken: {e:#}. Fix it and reply to start."
             ))
@@ -136,7 +135,7 @@ impl Linear {
             (choice, choice::labels::select(sid, &labels))
         };
         let name = choice.as_ref().map(|c| c.mode.name.clone());
-        app.store.update(|s| {
+        self.api.store.update(|s| {
             if let Some(rec) = s.sessions.get_mut(sid) {
                 rec.mode.clone_from(&name);
                 rec.label_runner.clone_from(&picked.runner);

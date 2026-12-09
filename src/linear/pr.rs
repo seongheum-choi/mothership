@@ -3,7 +3,7 @@
 //! once it is synced.
 
 use super::Linear;
-use crate::{app::App, session::Outcome};
+use crate::{config::Config, session::Outcome};
 use anyhow::Result;
 use serde_json::json;
 
@@ -82,8 +82,8 @@ fn leading_number(tail: &str) -> Option<&str> {
     Some(number)
 }
 
-fn gerrit_url(app: &App) -> Option<&str> {
-    app.cfg.gerrit.as_ref().map(|g| g.url.as_str())
+fn gerrit_url(cfg: &Config) -> Option<&str> {
+    cfg.gerrit.as_ref().map(|g| g.url.as_str())
 }
 
 fn is_name(s: &str) -> bool {
@@ -101,8 +101,8 @@ fn continues_number(c: char) -> bool {
 impl Linear {
     /// Remembers the pull requests and changes in the running turn's interim text of session
     /// `key`.
-    pub(super) fn note_pull_requests(&self, app: &App, key: &str, text: &str) {
-        let found = pull_requests(text, gerrit_url(app));
+    pub(super) fn note_pull_requests(&self, cfg: &Config, key: &str, text: &str) {
+        let found = pull_requests(text, gerrit_url(cfg));
         if found.is_empty() {
             return;
         }
@@ -125,19 +125,19 @@ impl Linear {
 
     /// Adds the pull requests the turn mentioned, its reply included, that the session does
     /// not have yet. A failure is logged and leaves them unrecorded, so a later turn retries.
-    pub(super) async fn register_pull_requests(&self, app: &App, key: &str, outcome: &Outcome) {
+    pub(super) async fn register_pull_requests(&self, cfg: &Config, key: &str, outcome: &Outcome) {
         let reply = match outcome {
             Outcome::Reply(text) => text.as_str(),
             Outcome::Failed(_) | Outcome::Stopped(_) => "",
         };
-        self.note_pull_requests(app, key, reply);
+        self.note_pull_requests(cfg, key, reply);
         let mut prs = self
             .turn_prs
             .lock()
             .expect("turn_prs lock poisoned")
             .remove(key)
             .unwrap_or_default();
-        let known = app.store.read(|s| {
+        let known = self.api.store.read(|s| {
             s.sessions
                 .get(key)
                 .map_or_default(|r| r.pull_requests.clone())
@@ -150,7 +150,7 @@ impl Linear {
             tracing::warn!("[{key}] adding pull request links failed: {e:#}");
             return;
         }
-        app.store.update(|s| {
+        self.api.store.update(|s| {
             if let Some(r) = s.sessions.get_mut(key) {
                 r.pull_requests.extend(prs.into_iter().map(|pr| pr.url));
             }

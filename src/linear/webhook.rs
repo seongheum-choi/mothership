@@ -2,6 +2,7 @@
 //! changes, handled in the background.
 
 use super::{
+    Api,
     cleanup::{issue_change, on_issue_change},
     on_pull_request,
     pin::admits,
@@ -43,12 +44,13 @@ pub(super) async fn webhook(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let Some(payload) = verify(&app.cfg.linear.webhook_secret, &body, signature, now_ms) else {
+    let api = &app.linear.surface.api;
+    let Some(payload) = verify(&api.cfg.webhook_secret, &body, signature, now_ms) else {
         return StatusCode::UNAUTHORIZED;
     };
     let event = payload["type"].as_str().unwrap_or_default();
     let org = payload["organizationId"].as_str();
-    let pinned = app.linear.surface.api.pinned_id();
+    let pinned = api.pinned_id();
     if !admits(pinned.as_deref(), org) {
         tracing::warn!(
             "refused Linear webhook {event} from organization {} (pinned: {})",
@@ -66,6 +68,7 @@ pub(super) async fn webhook(
 /// stop sessions or remove worktrees here.
 async fn handle(app: Arc<App>, p: Value) {
     app.refresh();
+    let api = &app.linear.surface.api;
     if let Some(change) = issue_change(&p) {
         on_issue_change(&app, change).await;
         return;
@@ -84,11 +87,11 @@ async fn handle(app: Arc<App>, p: Value) {
     // record holds the issue the pull request belongs to.
     let issueless = p["agentSession"]["issue"].is_null();
     let recorded = issueless
-        .then(|| on_pull_request::recorded_issue(&app, sid))
+        .then(|| on_pull_request::recorded_issue(&api.store, sid))
         .flatten();
     let issue = recorded.as_ref().unwrap_or(&p["agentSession"]["issue"]);
     let (prompt, request) = match p["action"].as_str() {
-        Some("created") if app.linear.surface.opened_here(&app, sid).await => {
+        Some("created") if app.linear.surface.opened_here(sid).await => {
             tracing::info!("[{sid}] linear created: opened by mothership, already started");
             return;
         }
@@ -96,10 +99,8 @@ async fn handle(app: Arc<App>, p: Value) {
             tracing::info!("[{sid}] linear prompted: a reply from the CLI, already running");
             return;
         }
-        Some(action @ ("created" | "prompted"))
-            if !trusts(&app.cfg.linear.trusted_users, &caller(&p)) =>
-        {
-            refuse(&app, sid, action, caller(&p)[0]).await;
+        Some(action @ ("created" | "prompted")) if !trusts(&api.cfg.trusted_users, &caller(&p)) => {
+            refuse(api, sid, action, caller(&p)[0]).await;
             return;
         }
         // Even when recorded already: the issue's state is not this session's to move.
@@ -113,9 +114,9 @@ async fn handle(app: Arc<App>, p: Value) {
             if mention_request(&p).is_none()
                 && let Some(issue_id) = issue["id"].as_str()
             {
-                let (app, sid, issue_id) = (app.clone(), sid.to_string(), issue_id.to_string());
+                let (api, sid, issue_id) = (Arc::clone(api), sid.to_string(), issue_id.to_string());
                 tokio::spawn(async move {
-                    if let Err(e) = app.linear.surface.api.start_issue(&issue_id).await {
+                    if let Err(e) = api.start_issue(&issue_id).await {
                         tracing::warn!("[{sid}] moving issue to started failed: {e:#}");
                     }
                 });
@@ -137,7 +138,7 @@ async fn handle(app: Arc<App>, p: Value) {
         Some("prompted") if issue.is_null() => {
             let reason = "This session has no Linear issue and never started, so I can't \
                           continue it. Start a new one once its pull request links an issue.";
-            unhandled(&app, sid, reason).await;
+            unhandled(api, sid, reason).await;
             return;
         }
         Some("prompted") => {
@@ -149,7 +150,7 @@ async fn handle(app: Arc<App>, p: Value) {
                 "I don't handle agent session events of action {}.",
                 p["action"]
             );
-            unhandled(&app, sid, &reason).await;
+            unhandled(api, sid, &reason).await;
             return;
         }
     };
@@ -159,10 +160,10 @@ async fn handle(app: Arc<App>, p: Value) {
 
 /// Logs why the session's event starts nothing and tells the requester, so no event is dropped
 /// unanswered.
-pub(super) async fn unhandled(app: &Arc<App>, sid: &str, reason: &str) {
+pub(super) async fn unhandled(api: &Api, sid: &str, reason: &str) {
     tracing::warn!("[{sid}] not started: {reason}");
     let content = json!({ "type": "error", "body": reason });
-    app.linear.surface.api.activity(sid, content, false).await;
+    api.activity(sid, content, false).await;
 }
 
 /// Who called the agent, as their Linear user id and email: who delegated or mentioned it for
@@ -182,7 +183,7 @@ fn caller(p: &Value) -> [Option<&str>; 2] {
 
 /// Answers someone `LINEAR_TRUSTED_USERS` does not list without starting anything, and without
 /// saying who it lists. A refused reply in a running session leaves the turn running.
-async fn refuse(app: &Arc<App>, sid: &str, action: &str, user: Option<&str>) {
+async fn refuse(api: &Api, sid: &str, action: &str, user: Option<&str>) {
     let user = user.unwrap_or("none");
     let body = if action == "created" {
         tracing::warn!("[{sid}] refused a session from Linear user {user}: not a trusted user");
@@ -192,7 +193,7 @@ async fn refuse(app: &Arc<App>, sid: &str, action: &str, user: Option<&str>) {
         "This agent only works for its owner, so it ignored that message."
     };
     let content = json!({ "type": "response", "body": body });
-    app.linear.surface.api.activity(sid, content, false).await;
+    api.activity(sid, content, false).await;
 }
 
 /// Linear's own `promptContext` (issue, comments, guidance) when present, else a minimal one.
