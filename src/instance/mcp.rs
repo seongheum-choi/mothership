@@ -1,5 +1,5 @@
 //! The Linear MCP config every agent gets, whichever surface it is for: it points at the proxy
-//! `linear/` serves at [`PATH`], which lets in only requests bearing [`secret`].
+//! `linear/` serves at [`PATH`], which lets in only requests whose bearer it [`admits`].
 
 use crate::config::Config;
 use anyhow::Result;
@@ -12,8 +12,9 @@ pub const PATH: &str = "/linear/mcp";
 /// each start, since a restart waits for running turns first.
 static SECRET: LazyLock<String> = LazyLock::new(|| crate::store::random_hex(32));
 
-pub fn secret() -> &'static str {
-    &SECRET
+/// Whether `given` is the secret, compared in constant time; the secret itself stays here.
+pub fn admits(given: &str) -> bool {
+    crate::signature::constant_time_eq(given.as_bytes(), SECRET.as_bytes())
 }
 
 /// The MCP config pointing session `key`'s agent at the proxy.
@@ -21,7 +22,7 @@ pub fn config(cfg: &Config, key: &str) -> Result<PathBuf> {
     let config = json!({ "mcpServers": { "linear": {
         "type": "http",
         "url": format!("http://{}{PATH}", local_addr(&cfg.bind)),
-        "headers": { "Authorization": format!("Bearer {}", secret()) },
+        "headers": { "Authorization": format!("Bearer {}", *SECRET) },
     }}});
     let dir = cfg.home.join("mcp");
     std::fs::create_dir_all(&dir)?;

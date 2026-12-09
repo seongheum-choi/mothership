@@ -34,10 +34,7 @@ pub async fn proxy(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !crate::signature::constant_time_eq(
-        given.as_bytes(),
-        crate::instance::mcp::secret().as_bytes(),
-    ) {
+    if !crate::instance::mcp::admits(given) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match forward(&api, &method, &headers, &body).await {
