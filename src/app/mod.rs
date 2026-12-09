@@ -30,6 +30,8 @@ pub struct App {
     pub zulip: Option<Arc<Registry<Zulip>>>,
     pub github: Option<Arc<GitHub>>,
     pub gerrit: Option<Arc<Gerrit>>,
+    /// The GitHub App user token agents get as `GH_TOKEN`, when `GITHUB_APP_CLIENT_ID` is set.
+    pub github_user: Option<Arc<UserToken>>,
 }
 
 impl App {
@@ -79,7 +81,7 @@ impl App {
             Arc::clone(&live),
             Arc::clone(&store),
             tmp,
-            github_user,
+            turn_env(github_user.clone()),
             bin_dirs.clone(),
             on_repos(&cfg, github.clone(), gerrit.clone()),
         ));
@@ -100,6 +102,7 @@ impl App {
             zulip,
             github,
             gerrit,
+            github_user,
         }))
     }
 
@@ -129,6 +132,22 @@ impl App {
     }
 }
 
+/// The GitHub App user token as `GH_TOKEN`, when there is one; without it agents keep
+/// `AGENT_ENV`'s.
+fn turn_env(user: Option<Arc<UserToken>>) -> crate::instance::TurnEnv {
+    Box::new(move || {
+        let user = user.clone();
+        Box::pin(async move {
+            let Some(user) = user else { return Vec::new() };
+            let token = crate::github::user_token::for_turn(&user).await;
+            token
+                .map(|t| ("GH_TOKEN".to_string(), t))
+                .into_iter()
+                .collect()
+        })
+    })
+}
+
 /// The directories of the reply wrappers of GitHub feedback and Gerrit, those that are on.
 fn bin_dirs(github: Option<&GitHub>, gerrit: Option<&Gerrit>) -> Vec<PathBuf> {
     let github = github.map(|g| g.bin_dir.clone());
@@ -136,7 +155,8 @@ fn bin_dirs(github: Option<&GitHub>, gerrit: Option<&Gerrit>) -> Vec<PathBuf> {
     github.into_iter().chain(gerrit).collect()
 }
 
-/// GitHub origins and Gerrit projects, following each change to the repository list.
+/// The review backend warning, GitHub origins and Gerrit projects, following each change to the
+/// repository list.
 fn on_repos(
     cfg: &Config,
     github: Option<Arc<GitHub>>,
@@ -148,7 +168,9 @@ fn on_repos(
             .filter(|c| c.webhook_token.is_some())
             .map(|c| c.url.clone()),
     );
+    let (review, gerrit_on) = (cfg.review, cfg.gerrit.is_some());
     Box::new(move |repos| {
+        warn_without_gerrit(repos, review, gerrit_on);
         if let Some(github) = &github {
             github.set_repos(repos);
         }

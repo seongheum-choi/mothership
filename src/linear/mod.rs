@@ -24,13 +24,12 @@ mod worktree;
 pub use api::Api;
 pub use create::Opening;
 pub use launch::Settings;
-pub use mcp::config as mcp_config;
+pub use on_pull_request::{FindPullRequest, PullRequestSession};
 pub use review_sessions::ReviewSessions;
 pub use start::release;
 
 use crate::{
     config::Live,
-    github::GitHub,
     session::{Outcome, Place, Registry, Surface, Update, choice},
 };
 use activity::{prefixed, thought, tool_activity};
@@ -78,8 +77,9 @@ impl Linear {
 pub struct Hook {
     /// The sessions, and through them the instance their turns run on.
     pub linear: Arc<Registry<Linear>>,
-    /// GitHub, when it is on: a session opened on a pull request finds its issue through it.
-    pub github: Option<Arc<GitHub>>,
+    /// GitHub's lookup, when it is on: a session opened on a pull request finds its issue
+    /// through it.
+    pub find_pull_request: Option<FindPullRequest>,
 }
 
 /// The webhook routes on `hook`, and the install and MCP proxy routes, which get only the
@@ -88,7 +88,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
     let api_routes = Router::new()
         .route("/oauth/authorize", get(oauth::authorize))
         .route("/callback", get(oauth::callback))
-        .route(mcp::PATH, any(mcp::proxy))
+        .route(crate::instance::mcp::PATH, any(mcp::proxy))
         .with_state(Arc::clone(&hook.linear.surface.api));
     Router::new()
         .route("/linear-webhook", post(webhook::webhook))

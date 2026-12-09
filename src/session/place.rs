@@ -1,11 +1,14 @@
-//! What a surface decides about its session's next turn, which the instance turns into the
-//! turn's `Launch` by adding what every agent gets.
+//! What a surface decides about its session's next turn, which becomes the turn's `Launch` with
+//! what every agent gets of the instance added.
 
-use super::choice::Scopes;
+use super::choice::{self, Scopes};
 use crate::{
+    agent::Launch,
+    instance::Instance,
     shared::SessionRec,
     shared::{GitRepo, ModelFields, limits::Limits},
 };
+use anyhow::Result;
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub struct Place {
@@ -43,6 +46,40 @@ impl Place {
             mode: scope(self.mode.as_ref()),
             repo: scope(self.repo.as_ref()),
         }
+    }
+
+    /// The turn session `key` runs next from this place, with what every agent gets of `instance`.
+    pub fn launch(self, instance: &Instance, key: &str) -> Result<Launch> {
+        // First: it records what the turn launched, which `settle` needs even when a later step
+        // fails the turn.
+        let chosen = choice::for_turn(instance, key, &self.rec, &self.scopes());
+        let place = self;
+        let plugin_dirs = instance.cfg.plugin_dirs();
+        let mut readable = place.readable;
+        readable.extend(plugin_dirs.iter().cloned());
+        let mut mcp_configs = vec![crate::instance::mcp::config(&instance.cfg, key)?];
+        mcp_configs.extend(instance.cfg.mcp_configs.iter().cloned());
+        mcp_configs.extend(place.mcp_configs);
+        let settings = instance.agent_settings(key, &place.cwd, &readable, &place.deny);
+        Ok(Launch {
+            runner: chosen.runner,
+            pinned: chosen.pinned,
+            settings: settings.agent,
+            host_settings: settings.host,
+            commands: place.commands,
+            sandbox_image: place.sandbox_image,
+            sandbox_limits: place.sandbox_limits,
+            git: place.git,
+            cwd: place.cwd,
+            system_prompt: place.system_prompt,
+            resume: place.rec.resume(chosen.runner),
+            permission_mode: place.permission_mode,
+            models: chosen.models,
+            note: chosen.note,
+            mcp_configs,
+            plugin_dirs,
+            env: instance.agent_env(place.surface),
+        })
     }
 }
 

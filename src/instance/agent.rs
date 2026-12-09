@@ -1,14 +1,8 @@
-//! What each agent process gets from the instance: the [`Launch`] a surface's [`Place`] becomes,
-//! its environment, its settings, and its session's directories (its temporary one is
-//! `tmp.rs`'s).
+//! What each agent process gets from the instance: its environment, its settings, and its
+//! session's directories (its temporary one is `tmp.rs`'s).
 
 use super::Instance;
-use crate::{
-    agent::Launch,
-    sandbox,
-    session::{Place, choice},
-};
-use anyhow::Result;
+use crate::sandbox;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -20,39 +14,6 @@ pub struct Settings {
 }
 
 impl Instance {
-    /// The turn session `key` runs next from `place`.
-    pub fn launch(&self, key: &str, place: Place) -> Result<Launch> {
-        // First: it records what the turn launched, which `settle` needs even when a later step
-        // fails the turn.
-        let chosen = choice::for_turn(self, key, &place.rec, &place.scopes());
-        let plugin_dirs = self.cfg.plugin_dirs();
-        let mut readable = place.readable;
-        readable.extend(plugin_dirs.iter().cloned());
-        let mut mcp_configs = vec![crate::linear::mcp_config(&self.cfg, key)?];
-        mcp_configs.extend(self.cfg.mcp_configs.iter().cloned());
-        mcp_configs.extend(place.mcp_configs);
-        let settings = self.agent_settings(key, &place.cwd, &readable, &place.deny);
-        Ok(Launch {
-            runner: chosen.runner,
-            pinned: chosen.pinned,
-            settings: settings.agent,
-            host_settings: settings.host,
-            commands: place.commands,
-            sandbox_image: place.sandbox_image,
-            sandbox_limits: place.sandbox_limits,
-            git: place.git,
-            cwd: place.cwd,
-            system_prompt: place.system_prompt,
-            resume: place.rec.resume(chosen.runner),
-            permission_mode: place.permission_mode,
-            models: chosen.models,
-            note: chosen.note,
-            mcp_configs,
-            plugin_dirs,
-            env: self.agent_env(place.surface),
-        })
-    }
-
     /// Environment every agent process gets: the `MOTHERSHIP_*` markers so hooks and skills know
     /// where they run, plus the `AGENT_ENV` keys resolved from the environment or `<home>/.env`.
     /// With GitHub feedback or Gerrit on, `gh-reply` and `gerrit-reply` come first on `PATH`;

@@ -11,7 +11,7 @@ impl App {
                 .route("/status", get(status::status))
                 .merge(crate::linear::routes(crate::linear::Hook {
                     linear: Arc::clone(&self.linear),
-                    github: self.github.clone(),
+                    find_pull_request: self.find_pull_request(),
                 }));
         if let Some(hook) = self.zulip_hook() {
             router = router.merge(crate::zulip::routes(hook));
@@ -23,6 +23,17 @@ impl App {
             router = router.merge(crate::gerrit::routes(hook));
         }
         router.with_state(self.clone())
+    }
+
+    /// GitHub's lookup of a pull request a Linear session was opened on, when GitHub is on.
+    fn find_pull_request(&self) -> Option<crate::linear::FindPullRequest> {
+        let github = Arc::clone(self.github.as_ref()?);
+        let sessions = crate::linear::ReviewSessions::new(&self.linear);
+        let store = Arc::clone(&self.store);
+        Some(Box::new(move |context| {
+            let (github, sessions, store) = (github.clone(), sessions.clone(), store.clone());
+            Box::pin(async move { github.review_session(&sessions, &store, &context).await })
+        }))
     }
 
     /// What Zulip's routes get, when Zulip is on.

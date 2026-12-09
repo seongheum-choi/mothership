@@ -178,12 +178,6 @@ async fn refresh(user: &UserToken, refresh_token: &str) -> Result<Answer> {
     Ok(grant(user, &form).await?.answer(now_secs()))
 }
 
-/// Puts `token` in `env` as `GH_TOKEN`, in place of the one `AGENT_ENV` forwarded.
-pub fn set_gh_token(env: &mut Vec<(String, String)>, token: String) {
-    env.retain(|(key, _)| key != "GH_TOKEN");
-    env.push(("GH_TOKEN".into(), token));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,21 +237,5 @@ mod tests {
         assert!(!tokens(Some(1000 + REFRESH_MARGIN + 1)).needs_refresh(1000));
         assert!(tokens(Some(1000 + REFRESH_MARGIN)).needs_refresh(1000));
         assert!(tokens(Some(500)).needs_refresh(1000));
-    }
-
-    #[test]
-    fn replaces_the_forwarded_gh_token() {
-        let mut env = vec![
-            ("GH_TOKEN".into(), "pat".into()),
-            ("PATH".into(), "/bin".into()),
-        ];
-        set_gh_token(&mut env, "ghu".into());
-        assert_eq!(
-            env,
-            [
-                ("PATH".into(), "/bin".into()),
-                ("GH_TOKEN".into(), "ghu".into())
-            ]
-        );
     }
 }

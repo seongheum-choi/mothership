@@ -101,11 +101,7 @@ impl<S: Surface> Turn<'_, S> {
         if let Some(text) = launch.note.take() {
             surface.update(key, Update::thought(text)).await;
         }
-        if let Some(user) = &instance.github_user
-            && let Some(token) = crate::github::user_token::for_turn(user).await
-        {
-            crate::github::user_token::set_gh_token(&mut launch.env, token);
-        }
+        instance.set_turn_env(&mut launch.env).await;
         let (mut progress, mut host) = prepare(instance, key, &mut launch)?;
         let driven = tokio::select! {
             driven = self.drive_all(launch, prompt, tickets, rx, queued, &mut progress) => driven,
@@ -121,7 +117,7 @@ impl<S: Surface> Turn<'_, S> {
     /// The surface's place for the next turn, with what every agent gets.
     async fn launch(&self) -> Result<Launch> {
         let place = self.reg.surface.place(self.key).await?;
-        self.instance.launch(self.key, place)
+        place.launch(self.instance, self.key)
     }
 
     /// Runs `launch`, and once more on Codex with every prompt it was given when Claude Code
