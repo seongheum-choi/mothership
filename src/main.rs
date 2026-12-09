@@ -105,7 +105,7 @@ async fn serve() -> Result<()> {
         // Prompts held for the restart that started this process.
         linear::release(&app);
     }
-    github::start_login(&app);
+    github::start_login(app.github_user.as_ref());
     if let Some(tunnel) = tunnel {
         tokio::spawn(tunnel.supervise());
     }

@@ -66,6 +66,7 @@ impl ZulipConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct GitHubConfig {
     pub webhook_secret: String,
     /// Logins heard besides the repository owner, such as the owner's own account on an

@@ -38,15 +38,15 @@ pub struct App {
     /// Settings read at startup.
     pub cfg: Config,
     /// The repository list and model defaults, reloaded when their files change.
-    live: Live,
+    live: Arc<Live>,
     pub http: reqwest::Client,
     /// Shared with the work it starts in the background (see [`crate::host::MiseInstall`]).
     pub store: Arc<Store>,
     pub linear: Arc<Registry<Linear>>,
     pub zulip: Option<Arc<Registry<Zulip>>>,
-    pub github: Option<GitHub>,
+    pub github: Option<Arc<GitHub>>,
     /// The GitHub App user token agents get as `GH_TOKEN`, when `GITHUB_APP_CLIENT_ID` is set.
-    pub github_user: Option<UserToken>,
+    pub github_user: Option<Arc<UserToken>>,
     pub gerrit: Option<Arc<Gerrit>>,
     /// Where each session's `TMPDIR` is.
     pub tmp: TmpRoot,
@@ -79,12 +79,12 @@ impl App {
         {
             store.update(|s| s.linear = seed.clone());
         }
-        let live = Live::load(&cfg.home, &cfg.user_home)?;
+        let live = Arc::new(Live::load(&cfg.home, &cfg.user_home)?);
         warn_without_gerrit(&live.repos(), cfg.review, cfg.gerrit.is_some());
         let github = cfg
             .github
             .as_ref()
-            .map(|_| GitHub::new(&live.repos(), &cfg.home))
+            .map(|_| GitHub::new(&live.repos(), &cfg.home).map(Arc::new))
             .transpose()
             .context("setting up GitHub feedback")?;
         let gerrit = cfg
@@ -94,6 +94,8 @@ impl App {
             .transpose()
             .context("setting up Gerrit")?;
         let http = reqwest::Client::new();
+        let github_user = (cfg.github_app.clone())
+            .map(|c| Arc::new(UserToken::new(c, http.clone(), Arc::clone(&store))));
         let app = Arc::new(Self {
             live,
             zulip: (cfg.zulip.clone())
@@ -102,7 +104,7 @@ impl App {
             store,
             linear: Arc::new(Registry::new(Linear::default())),
             github,
-            github_user: cfg.github_app.clone().map(UserToken::new),
+            github_user,
             gerrit,
             tmp,
             container_runtime: Arc::new(crate::host::Runtime::new(
