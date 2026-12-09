@@ -94,7 +94,12 @@ impl App {
             .transpose()
             .context("setting up Gerrit")?;
         let http = reqwest::Client::new();
-        let api = crate::linear::Api::new(cfg.linear.clone(), http.clone(), Arc::clone(&store));
+        let api = crate::linear::Api::new(
+            cfg.linear.clone(),
+            &cfg.base_url,
+            http.clone(),
+            Arc::clone(&store),
+        );
         let linear = Arc::new(Registry::new(Linear::new(api)));
         let github_user = (cfg.github_app.clone())
             .map(|c| Arc::new(UserToken::new(c, http.clone(), Arc::clone(&store))));

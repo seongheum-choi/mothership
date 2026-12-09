@@ -58,7 +58,7 @@ impl App {
         let plugin_dirs = self.cfg.plugin_dirs();
         let mut readable = place.readable;
         readable.extend(plugin_dirs.iter().cloned());
-        let mut mcp_configs = vec![crate::linear::mcp_config(self, key)?];
+        let mut mcp_configs = vec![crate::linear::mcp_config(&self.cfg, key)?];
         mcp_configs.extend(self.cfg.mcp_configs.iter().cloned());
         mcp_configs.extend(place.mcp_configs);
         let settings = self.agent_settings(key, &place.cwd, &readable, place.deny);

@@ -1,5 +1,5 @@
-//! Linear GraphQL with the stored OAuth token, refreshed when it expires, and the agent session
-//! mutations sessions make.
+//! Linear GraphQL with the stored OAuth token, refreshed when it expires, the agent session
+//! mutations sessions make, and the token requests installing the app makes.
 
 use super::pin::{VIEWER_ORGANIZATION, Workspace};
 use crate::{config::LinearConfig, shared::Tokens, store::Store};
@@ -12,12 +12,16 @@ use std::sync::{Arc, Mutex};
 /// it serves.
 pub struct Api {
     pub(super) cfg: LinearConfig,
-    http: reqwest::Client,
+    /// `<BASE_URL>/callback`, where Linear sends the installer back with a code.
+    pub(super) redirect_uri: String,
+    pub(super) http: reqwest::Client,
     /// Where the OAuth tokens are kept.
     pub(super) store: Arc<Store>,
     refresh_lock: tokio::sync::Mutex<()>,
     /// The one workspace this instance serves; `None` until a token has been checked.
     pub(super) workspace: Mutex<Option<Workspace>>,
+    /// The `state` of the install in progress, which its callback must bring back.
+    pub(super) oauth_state: Mutex<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -62,13 +66,22 @@ async fn request(api: &Api, token: &str, query: &str, variables: Value) -> Resul
 
 /// The workspace `token` belongs to, without refreshing it.
 impl Api {
-    pub fn new(cfg: LinearConfig, http: reqwest::Client, store: Arc<Store>) -> Self {
+    /// The client for the app `cfg` describes, served at `base_url`, keeping its tokens in
+    /// `store`; no workspace is pinned until a token has been checked.
+    pub fn new(
+        cfg: LinearConfig,
+        base_url: &str,
+        http: reqwest::Client,
+        store: Arc<Store>,
+    ) -> Self {
         Self {
             cfg,
+            redirect_uri: format!("{base_url}/callback"),
             http,
             store,
             refresh_lock: tokio::sync::Mutex::default(),
             workspace: Mutex::default(),
+            oauth_state: Mutex::default(),
         }
     }
 

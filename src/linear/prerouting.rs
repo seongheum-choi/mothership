@@ -2,15 +2,14 @@
 //! from, or once that worktree is gone, the one that has its branch.
 
 use super::{Linear, routing::Blocked};
-use crate::{app::App, repos::Repo, sessions};
-use std::{path::Path, sync::Arc};
+use crate::{repos::Repo, sessions};
+use std::path::Path;
 
 impl Linear {
     /// Settles the repository of a session that recorded a worktree or a branch but no
     /// repository. `Ok(false)` when neither names one, so the issue routes it.
     pub(super) async fn choose_pre_routing(
         &self,
-        app: &Arc<App>,
         sid: &str,
         repos: &[Repo],
         workspace: Option<&Path>,
@@ -24,7 +23,7 @@ impl Linear {
                     workspace.display()
                 )));
             };
-            self.settle(app, sid, repo, "the repository of this session's worktree")
+            self.settle(sid, repo, "the repository of this session's worktree")
                 .await;
             return Ok(true);
         }
@@ -38,7 +37,7 @@ impl Linear {
             return Ok(false);
         };
         let reason = format!("the repository with this session's branch `{branch}`");
-        self.settle(app, sid, repo, &reason).await;
+        self.settle(sid, repo, &reason).await;
         Ok(true)
     }
 }
