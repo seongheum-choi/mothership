@@ -87,13 +87,13 @@ async fn forward(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<reqwest::Response> {
-    let token = api.store.read(|s| s.linear.access_token.clone());
+    let token = api.store.linear_tokens().access_token;
     let upstream = send(api, method, headers, body, &token).await?;
     if upstream.status() != StatusCode::UNAUTHORIZED {
         return Ok(upstream);
     }
     api.refresh(&token).await?;
-    let token = api.store.read(|s| s.linear.access_token.clone());
+    let token = api.store.linear_tokens().access_token;
     send(api, method, headers, body, &token).await
 }
 

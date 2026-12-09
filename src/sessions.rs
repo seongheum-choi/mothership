@@ -3,7 +3,8 @@
 
 use crate::{
     repos::{self, Repo},
-    store::{PullRequestRef, SessionRec, Store},
+    shared::{PullRequestRef, SessionRec},
+    store::Store,
     worktree,
 };
 use std::path::{Path, PathBuf};
@@ -55,11 +56,7 @@ async fn pre_routing_repo<'a>(repos: &'a [Repo], rec: &SessionRec) -> Option<&'a
 
 /// Records that `sid` was just prompted, so it wins over older sessions on its branch.
 pub fn mark_prompted(store: &Store, sid: &str) {
-    store.update(|s| {
-        if let Some(rec) = s.sessions.get_mut(sid) {
-            rec.prompted_at = crate::store::now_secs();
-        }
-    });
+    store.update_session(sid, |rec| rec.prompted_at = crate::store::now_secs());
 }
 
 /// The session that owns a pull request.
@@ -92,13 +89,10 @@ pub async fn for_pull_request(
     names: &[&str],
 ) -> Option<Found> {
     let checkouts = checkouts_of(repos, names, branch).await;
-    let mut candidates: Vec<(String, SessionRec)> = store.read(|s| {
-        s.sessions
-            .iter()
-            .filter(|(_, rec)| owns(rec, pr, branch).is_some() || on_checkout(rec, &checkouts))
-            .map(|(sid, rec)| (sid.clone(), rec.clone()))
-            .collect()
-    });
+    let mut candidates: Vec<(String, SessionRec)> = store
+        .sessions_where(|rec| owns(rec, pr, branch).is_some() || on_checkout(rec, &checkouts))
+        .into_iter()
+        .collect();
     for (_, rec) in &mut candidates {
         // A session whose worktree a skill moved onto the head branch (a stacked one) works
         // there now; a session opened for the pull request could only share that worktree.
@@ -123,12 +117,8 @@ pub async fn for_pull_request(
         .find(|(s, _)| s == sid)
         .and_then(|(_, rec)| rec.repo.clone())
     {
-        store.update(|s| {
-            if let Some(rec) = s.sessions.get_mut(sid)
-                && rec.repo.is_none()
-            {
-                rec.repo = Some(name);
-            }
+        store.update_session(sid, |rec| {
+            rec.repo.get_or_insert(name);
         });
     }
     Some(found)

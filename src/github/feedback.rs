@@ -1,7 +1,7 @@
 //! What a GitHub event says: the review or comment, and whether it may reach an agent.
 
 use super::reply::MARKER;
-use crate::{config::GitHubConfig, review::text, store::PullRequestRef};
+use crate::{config::GitHubConfig, review::text, shared::PullRequestRef};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]

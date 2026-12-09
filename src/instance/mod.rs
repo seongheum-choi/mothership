@@ -125,7 +125,7 @@ impl Instance {
     /// When Claude Code's usage limit resets, while it moves a turn that `decided` would run
     /// to Codex.
     pub fn claude_limit(&self, decided: Runner) -> Option<u64> {
-        let resets_at = self.store.read(|s| s.claude_resets_at)?;
+        let resets_at = self.store.claude_resets_at()?;
         let applies = limit::applies(decided, resets_at, crate::store::now_secs());
         (applies && self.codex_installed()).then_some(resets_at)
     }

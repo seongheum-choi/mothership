@@ -13,9 +13,7 @@ pub(super) async fn handle(hook: Arc<Hook>, event: Event) {
     let topic = &event.topic;
     let projects = gerrit.projects();
     let names = projects.names(&event.project);
-    let found = hook
-        .store
-        .read(|s| sessions::for_topic(&s.sessions, topic, &names));
+    let found = sessions::for_topic(&hook.store.sessions_where(|_| true), topic, &names);
     let sid = match found {
         Some(Found::Open(sid)) => sid,
         Some(Found::Closed(sid)) => {

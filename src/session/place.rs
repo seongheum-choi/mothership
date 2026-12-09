@@ -3,8 +3,8 @@
 
 use super::choice::Scopes;
 use crate::{
+    shared::SessionRec,
     shared::{GitRepo, ModelFields, limits::Limits},
-    store::SessionRec,
 };
 use std::{collections::BTreeMap, path::PathBuf};
 

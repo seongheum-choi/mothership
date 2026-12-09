@@ -60,11 +60,8 @@ impl Linear {
         request: Option<&str>,
         lookup: &mut IssueLookup<'_>,
     ) -> Result<(), Blocked> {
-        let (current, workspace, branch) = self.api.store.read(|s| {
-            s.sessions
-                .get(sid)
-                .map_or_default(|r| (r.repo.clone(), r.workspace.clone(), r.branch.clone()))
-        });
+        let (current, workspace, branch) =
+            (self.api.store.session(sid)).map_or_default(|r| (r.repo, r.workspace, r.branch));
         if let Some(name) = current {
             // Choosing again would leave the old repository's worktree and Claude session under
             // another repository's prompt and sandbox.
@@ -105,11 +102,7 @@ impl Linear {
         sid: &str,
         lookup: &mut IssueLookup<'_>,
     ) -> Result<(), Blocked> {
-        if !self
-            .api
-            .store
-            .read(|s| s.sessions.get(sid).is_some_and(|r| r.mode_pending))
-        {
+        if !(self.api.store.session(sid)).is_some_and(|r| r.mode_pending) {
             return Ok(());
         }
         let all = modes::load_all(modes_dir).map_err(|e| {
@@ -135,14 +128,12 @@ impl Linear {
             (choice, choice::labels::select(sid, &labels))
         };
         let name = choice.as_ref().map(|c| c.mode.name.clone());
-        self.api.store.update(|s| {
-            if let Some(rec) = s.sessions.get_mut(sid) {
-                rec.mode.clone_from(&name);
-                rec.label_runner.clone_from(&picked.runner);
-                rec.label_model.clone_from(&picked.model);
-                rec.label_effort.clone_from(&picked.effort);
-                rec.mode_pending = false;
-            }
+        self.api.store.update_session(sid, |rec| {
+            rec.mode.clone_from(&name);
+            rec.label_runner.clone_from(&picked.runner);
+            rec.label_model.clone_from(&picked.model);
+            rec.label_effort.clone_from(&picked.effort);
+            rec.mode_pending = false;
         });
         if picked != choice::labels::Picked::default() {
             tracing::info!("[{sid}] runner and model labels: {picked:?}");
@@ -159,11 +150,7 @@ impl Linear {
     pub(super) async fn settle(&self, sid: &str, repo: &Repo, reason: &str) {
         let name = repo.name.clone();
         tracing::info!("[{sid}] repository {name} ({reason})");
-        self.api.store.update(|s| {
-            if let Some(rec) = s.sessions.get_mut(sid) {
-                rec.repo = Some(name.clone());
-            }
-        });
+        (self.api.store).update_session(sid, |rec| rec.repo = Some(name.clone()));
         let note = format!("Working in `{name}` ({reason}).");
         self.api.activity(sid, thought(&note), false).await;
     }

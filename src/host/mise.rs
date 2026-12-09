@@ -89,7 +89,7 @@ impl MiseInstall {
         match self.install().await {
             Ok(Some(hash)) => {
                 tracing::info!("installed {name}'s mise tools ({hash})");
-                (self.store).update(|s| s.mise_installed.insert(name.clone(), hash));
+                self.store.set_mise_installed(name, hash);
             }
             Ok(None) => tracing::debug!("{name}'s mise tools are installed already"),
             Err(e) => tracing::warn!("installing {name}'s mise tools failed: {e}"),
@@ -106,7 +106,7 @@ impl MiseInstall {
             .collect();
         let root = super::run_root(&self.home);
         let files = configs(&repo.path, &repo.base_branch, &root, &env).await?;
-        let last = (self.store).read(|s| s.mise_installed.get(&repo.name).cloned());
+        let last = self.store.mise_installed(&repo.name);
         let Some(hash) = due(&files, last.as_deref()) else {
             return Ok(None);
         };

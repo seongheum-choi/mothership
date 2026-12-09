@@ -101,10 +101,7 @@ impl Surface for Linear {
     type Ticket = ();
 
     fn hold(&self, key: &str, text: &str) -> bool {
-        self.api.store.update(|s| {
-            let rec = s.sessions.entry(key.to_string()).or_default();
-            start::hold(&mut rec.held, text.to_string());
-        });
+        (self.api.store).upsert_session(key, |rec| start::hold(&mut rec.held, text.to_string()));
         true
     }
 

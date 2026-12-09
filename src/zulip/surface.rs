@@ -13,9 +13,7 @@ use std::collections::BTreeMap;
 const MAX_REPLY: usize = 9_500;
 
 fn place(zulip: &Zulip, key: &str) -> Result<Place> {
-    let rec = (zulip.store)
-        .read(|s| s.sessions.get(key).cloned())
-        .context("unknown conversation")?;
+    let rec = zulip.store.session(key).context("unknown conversation")?;
     let repos = zulip.live.repos();
     let workspace = zulip.workspaces.join(file_name(key));
     std::fs::create_dir_all(&workspace)?;

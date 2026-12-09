@@ -47,10 +47,8 @@ impl App {
             checked => checked?,
         }
         let store = Arc::new(Store::open(cfg.home.join("state.json"))?);
-        if store.read(|s| s.linear.access_token.is_empty())
-            && let Some(seed) = &cfg.linear.seed_tokens
-        {
-            store.update(|s| s.linear = seed.clone());
+        if let Some(seed) = &cfg.linear.seed_tokens {
+            store.seed_linear_tokens(seed);
         }
         let live = Arc::new(Live::load(&cfg.home, &cfg.user_home)?);
         warn_without_gerrit(&live.repos(), cfg.review, cfg.gerrit.is_some());

@@ -53,11 +53,7 @@ pub(super) async fn open(
         let _guard = linear.surface.opening.lock().await;
         // A second delivery of this `created` may have passed `opened_here` before the first
         // recorded the session; it would find the session as the pull request's owner.
-        if linear.instance().store.read(|s| {
-            s.sessions
-                .get(sid)
-                .is_some_and(|r| r.pull_request.is_some())
-        }) {
+        if (linear.instance().store.session(sid)).is_some_and(|r| r.pull_request.is_some()) {
             tracing::info!("[{sid}] linear created: already started by another delivery");
             return;
         }
@@ -73,11 +69,8 @@ pub(super) async fn open(
         .await;
         if let Some(Found::Open(owner)) = owner {
             // A second session would need the owner's worktree, and take its GitHub feedback.
-            let on = linear.instance().store.read(|s| {
-                s.sessions
-                    .get(&owner)
-                    .map_or_default(|r| format!("{} ({})", r.identifier, r.url))
-            });
+            let on = (linear.instance().store.session(&owner))
+                .map_or_default(|r| format!("{} ({})", r.identifier, r.url));
             Some(format!(
                 "{url} already has a session, on {on}: it works on `{branch}` and gets the pull \
                  request's GitHub feedback. Continue there, so the work stays in one session."
@@ -85,10 +78,7 @@ pub(super) async fn open(
         } else {
             let rec =
                 pull_request_rec(&found.issue, found.repo, branch.clone(), found.pull_request);
-            linear
-                .instance()
-                .store
-                .update(|s| s.sessions.insert(sid.to_string(), rec));
+            linear.instance().store.insert_session(sid, rec);
             None
         }
     };
@@ -107,13 +97,11 @@ pub(super) async fn open(
 /// The issue a session without one in its webhook was recorded on, with the fields
 /// [`start_turn`] reads.
 pub(super) fn recorded_issue(store: &Store, sid: &str) -> Option<Value> {
-    store.read(|s| {
-        let rec = s.sessions.get(sid).filter(|r| !r.issue_id.is_empty())?;
-        Some(json!({
-            "id": rec.issue_id,
-            "identifier": rec.identifier,
-            "title": rec.title,
-            "url": rec.url,
-        }))
-    })
+    let rec = store.session(sid).filter(|r| !r.issue_id.is_empty())?;
+    Some(json!({
+        "id": rec.issue_id,
+        "identifier": rec.identifier,
+        "title": rec.title,
+        "url": rec.url,
+    }))
 }

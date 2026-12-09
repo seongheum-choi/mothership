@@ -5,7 +5,7 @@
 use super::{Linear, start::start_turn, thread::root_comment};
 use crate::{
     session::{Activity, Registry},
-    store::SessionRec,
+    shared::SessionRec,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ impl Linear {
         let now = crate::store::now_secs();
         for session in &found.sessions {
             let sid = session["id"].as_str().unwrap_or_default();
-            let rec = self.api.store.read(|s| s.sessions.get(sid).cloned());
+            let rec = self.api.store.session(sid);
             let turn = turn_state(rec.as_ref(), turns.running(sid), turns.activity(sid), now);
             let _ = write!(
                 out,
@@ -65,7 +65,7 @@ impl Linear {
             .iter()
             .find_map(|session| {
                 let sid = session["id"].as_str()?;
-                let rec = self.api.store.read(|s| s.sessions.get(sid).cloned())?;
+                let rec = self.api.store.session(sid)?;
                 Some((session, rec))
             })
             .with_context(|| format!("{issue} has no agent session of this instance"))?;

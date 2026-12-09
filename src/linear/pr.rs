@@ -133,11 +133,7 @@ impl Linear {
             .expect("turn_prs lock poisoned")
             .remove(key)
             .unwrap_or_default();
-        let known = self.api.store.read(|s| {
-            s.sessions
-                .get(key)
-                .map_or_default(|r| r.pull_requests.clone())
-        });
+        let known = (self.api.store.session(key)).map_or_default(|r| r.pull_requests);
         prs.retain(|pr| !known.contains(&pr.url));
         if prs.is_empty() {
             return;
@@ -146,10 +142,8 @@ impl Linear {
             tracing::warn!("[{key}] adding pull request links failed: {e:#}");
             return;
         }
-        self.api.store.update(|s| {
-            if let Some(r) = s.sessions.get_mut(key) {
-                r.pull_requests.extend(prs.into_iter().map(|pr| pr.url));
-            }
+        (self.api.store).update_session(key, |r| {
+            r.pull_requests.extend(prs.into_iter().map(|pr| pr.url));
         });
     }
 

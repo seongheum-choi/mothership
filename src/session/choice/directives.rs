@@ -4,7 +4,8 @@
 use crate::{
     directive,
     shared::{EFFORTS, Runner},
-    store::{Replaced, SessionRec, Store},
+    shared::{Replaced, SessionRec},
+    store::Store,
 };
 
 /// What one message's directive does to a field.
@@ -79,7 +80,7 @@ pub fn record(store: &Store, key: &str, text: &str) -> Result<(), String> {
         return Ok(());
     }
     tracing::info!("[{key}] directives: {directives:?}");
-    store.update(|s| apply(s.sessions.entry(key.to_string()).or_default(), directives));
+    store.upsert_session(key, |rec| apply(rec, directives));
     Ok(())
 }
 

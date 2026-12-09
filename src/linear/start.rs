@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     session::{Registry, choice},
-    store::SessionRec,
+    shared::SessionRec,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -20,8 +20,7 @@ pub(super) async fn start_turn(
     request: Option<&str>,
 ) {
     let field = |k: &str| issue[k].as_str().unwrap_or_default().to_string();
-    let opening = linear.instance().store.update(|s| {
-        let rec = s.sessions.entry(sid.to_string()).or_default();
+    let opening = linear.instance().store.upsert_session(sid, |rec| {
         let fresh = rec.issue_id.is_empty();
         if fresh {
             *rec = SessionRec {
@@ -61,11 +60,8 @@ pub(super) async fn start_turn(
     };
     if let Err(blocked) = ready {
         if keep {
-            linear.instance().store.update(|s| {
-                if let Some(rec) = s.sessions.get_mut(sid) {
-                    hold(&mut rec.pending_prompt, prompt);
-                }
-            });
+            (linear.instance().store)
+                .update_session(sid, |rec| hold(&mut rec.pending_prompt, prompt));
         }
         let content = match blocked {
             Blocked::Ask(question) => {
@@ -80,11 +76,9 @@ pub(super) async fn start_turn(
         surface.api.activity(sid, content, false).await;
         return;
     }
-    let pending = linear.instance().store.update(|s| {
-        s.sessions
-            .get_mut(sid)
-            .and_then(|rec| rec.pending_prompt.take())
-    });
+    let pending = (linear.instance().store)
+        .update_session(sid, |rec| rec.pending_prompt.take())
+        .flatten();
     let prompt = match pending {
         Some(first) => format!("{first}\n\n{prompt}"),
         None => prompt,
@@ -94,12 +88,8 @@ pub(super) async fn start_turn(
 
 /// Runs every prompt held while the instance drained for a restart.
 pub fn release(linear: &Arc<Registry<Linear>>) {
-    let held: Vec<(String, String)> = linear.instance().store.update(|s| {
-        s.sessions
-            .iter_mut()
-            .filter_map(|(sid, rec)| Some((sid.clone(), rec.held.take()?)))
-            .collect()
-    });
+    let held = (linear.instance().store)
+        .update_sessions(|sid, rec| Some((sid.to_string(), rec.held.take()?)));
     for (sid, prompt) in held {
         tracing::info!("[{sid}] running the prompt held for the restart");
         linear.submit(&sid, prompt, ());

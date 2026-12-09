@@ -1,153 +1,35 @@
 //! Durable state: Linear OAuth tokens, the GitHub App user token and per-session bookkeeping,
-//! in `<home>/state.json`.
+//! in `<home>/state.json`. Only `Store`'s methods know how the file is laid out; each takes
+//! or changes one part of it, so what must change together does so under one lock.
 
-use crate::shared::{Runner, Tokens, UserTokens};
+use crate::shared::{SessionRec, Tokens, UserTokens};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-/// One conversation: a Linear agent session or a Zulip thread.
-#[derive(Serialize, Deserialize, Default, Clone)]
-#[serde(default)]
-pub struct SessionRec {
-    /// Linear issue fields; empty for chat threads.
-    pub issue_id: String,
-    pub identifier: String,
-    pub title: String,
-    pub url: String,
-    /// Name of the repository a Linear session works in, chosen once at its start.
-    pub repo: Option<String>,
-    /// Linear: the `<home>/modes` mode its labels picked at its start; `None` runs without one.
-    pub mode: Option<String>,
-    /// Linear: the mode is not settled yet (labels conflicted, or a mode file did not parse),
-    /// so no turn may run. Sessions from before modes have it false and keep the default.
-    pub mode_pending: bool,
-    #[serde(alias = "worktree")]
-    pub workspace: Option<PathBuf>,
-    pub branch: Option<String>,
-    /// The session the next turn on each runner continues: a Claude session id or a Codex
-    /// thread id. Kept per runner, so a session back on Claude Code after its usage limit
-    /// resumes where Claude Code left off.
-    pub agent_sessions: BTreeMap<Runner, String>,
-    /// From before per-runner ids: the one session kept, and the runner it belongs to (`None`,
-    /// from before runners, is Claude Code). Moved into `agent_sessions` on load.
-    #[serde(alias = "claude_session_id", skip_serializing)]
-    pub agent_session_id: Option<String>,
-    #[serde(skip_serializing)]
-    pub agent_runner: Option<Runner>,
-    /// Linear: the first prompt and every reply since, kept while the session waits for its
-    /// repository, mode or a corrected directive; run together once it can start.
-    pub pending_prompt: Option<String>,
-    /// Linear: prompts that arrived while the instance drained for a restart; they run once it
-    /// starts again or the drain ends.
-    pub held: Option<String>,
-    /// Zulip: id of the newest topic message the agent has already seen.
-    pub cursor: Option<u64>,
-    /// Unix seconds of the newest prompt, so GitHub feedback on a branch that several
-    /// sessions of one issue share goes to the latest of them.
-    pub prompted_at: u64,
-    /// Linear: the issue was closed and the session's worktree cleaned up, so GitHub feedback
-    /// no longer starts turns. A new Linear prompt reopens it.
-    pub closed: bool,
-    /// Linear: pull request and Gerrit change URLs already added to the session's external URLs.
-    pub pull_requests: Vec<String>,
-    /// Linear: the pull request a GitHub mention opened this session for. GitHub feedback on
-    /// that pull request comes here before it goes to a session on its head branch.
-    pub pull_request: Option<PullRequestRef>,
-    /// `[runner=…]`, `[model=…]` and `[effort=…]` from the session's messages; `None` follows
-    /// the labels, the mode, the repository and the instance defaults. A runner set here also
-    /// keeps the session off Claude Code's usage limit switch.
-    pub runner: Option<Runner>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    /// Linear: the `runner:<name>`, `model:<name>` and `effort:<level>` labels the issue carried
-    /// when the session started, as written. Only read when the instance has mode files.
-    pub label_runner: Option<String>,
-    pub label_model: Option<String>,
-    pub label_effort: Option<String>,
-    /// Set while the model a message chose has not finished a turn: the `model` it replaced,
-    /// which comes back if that turn fails.
-    pub replaced_model: Option<Replaced>,
-    /// The runner, model and effort the latest turn decided on, before any usage limit switch.
-    pub launched: Option<Launched>,
-}
-
-impl SessionRec {
-    /// The session a turn on `runner` continues. One runner cannot resume another's, so a
-    /// session on a runner it has not used yet starts afresh there.
-    pub fn resume(&self, runner: Runner) -> Option<String> {
-        self.agent_sessions.get(&runner).cloned()
-    }
-
-    pub fn set_resume(&mut self, runner: Runner, id: String) {
-        self.agent_sessions.insert(runner, id);
-    }
-
-    /// Moves the single session id of a record from before per-runner ids into place.
-    fn upgrade(&mut self) {
-        if let Some(id) = self.agent_session_id.take() {
-            let runner = self.agent_runner.take().unwrap_or_default();
-            self.agent_sessions.entry(runner).or_insert(id);
-        }
-    }
-}
-
-/// A GitHub pull request: `owner/name`, number and URL.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-pub struct PullRequestRef {
-    pub repo: String,
-    pub number: u64,
-    pub url: String,
-}
-
-impl PullRequestRef {
-    /// Same repository (in any letter case) and number.
-    pub fn is(&self, other: &Self) -> bool {
-        self.number == other.number && self.repo.eq_ignore_ascii_case(&other.repo)
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-pub struct Replaced {
-    pub model: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-pub struct Launched {
-    /// `None` for a turn launched before the runner could come from a narrower scope.
-    #[serde(default)]
-    pub runner: Option<Runner>,
-    pub model: String,
-    /// Empty for a turn launched before the fallback model could come from a mode or a
-    /// repository, so the first turn after that upgrade says the models once.
-    #[serde(default)]
-    pub fallback: String,
-    pub effort: Option<String>,
-}
-
 #[derive(Serialize, Deserialize, Default)]
-pub struct State {
+struct State {
     #[serde(default)]
-    pub linear: Tokens,
+    linear: Tokens,
     #[serde(default)]
-    pub sessions: HashMap<String, SessionRec>,
+    sessions: HashMap<String, SessionRec>,
     /// When Claude Code's usage limit resets (Unix seconds), as the turn that hit it said. Until
     /// then turns run on Codex; the whole instance shares the one account.
     #[serde(default)]
-    pub claude_resets_at: Option<u64>,
+    claude_resets_at: Option<u64>,
     /// The GitHub App user token agents get as `GH_TOKEN`, from the device flow login.
     #[serde(default)]
-    pub github_user: Option<UserTokens>,
+    github_user: Option<UserTokens>,
     /// By repository name, the hash of the default branch's mise config last installed for
     /// `mise_install`.
     #[serde(default)]
-    pub mise_installed: HashMap<String, String>,
+    mise_installed: HashMap<String, String>,
 }
 
 pub struct Store {
@@ -162,20 +44,20 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.into()),
         };
-        state.sessions.values_mut().for_each(SessionRec::upgrade);
+        state.sessions.values_mut().for_each(upgrade);
         Ok(Self {
             path,
             state: Mutex::new(state),
         })
     }
 
-    pub fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
+    fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
         f(&self.state.lock().expect("store lock poisoned"))
     }
 
     /// Applies `f` and persists the result. A failed write is logged, not returned: the
     /// in-memory state stays authoritative and the next update retries the write.
-    pub fn update<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+    fn update<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
         let mut state = self.state.lock().expect("store lock poisoned");
         let out = f(&mut state);
         let written = serde_json::to_vec_pretty(&*state)
@@ -186,6 +68,54 @@ impl Store {
         }
         out
     }
+
+    pub fn linear_tokens(&self) -> Tokens {
+        self.read(|s| s.linear.clone())
+    }
+
+    pub fn set_linear_tokens(&self, tokens: Tokens) {
+        self.update(|s| s.linear = tokens);
+    }
+
+    /// Stores `seed`, the configured tokens, unless a Linear token is stored already.
+    pub fn seed_linear_tokens(&self, seed: &Tokens) {
+        if self.read(|s| s.linear.access_token.is_empty()) {
+            self.update(|s| s.linear = seed.clone());
+        }
+    }
+
+    /// The GitHub App user token agents get as `GH_TOKEN`, from the device flow login.
+    pub fn github_user(&self) -> Option<UserTokens> {
+        self.read(|s| s.github_user.clone())
+    }
+
+    pub fn set_github_user(&self, tokens: Option<UserTokens>) {
+        self.update(|s| s.github_user = tokens);
+    }
+
+    /// When Claude Code's usage limit resets (Unix seconds), as the turn that hit it said.
+    pub fn claude_resets_at(&self) -> Option<u64> {
+        self.read(|s| s.claude_resets_at)
+    }
+
+    /// Records a reset at `reported`, keeping the later of it and the one stored: two sessions
+    /// hitting the limit at once would otherwise leave whichever wrote last, shortening the wait.
+    pub fn note_claude_limit(&self, reported: u64) {
+        self.update(|s| s.claude_resets_at = Some(later(s.claude_resets_at, reported)));
+    }
+
+    /// The hash of repository `repo`'s mise config last installed for `mise_install`.
+    pub fn mise_installed(&self, repo: &str) -> Option<String> {
+        self.read(|s| s.mise_installed.get(repo).cloned())
+    }
+
+    pub fn set_mise_installed(&self, repo: &str, hash: String) {
+        self.update(|s| s.mise_installed.insert(repo.to_string(), hash));
+    }
+}
+
+fn later(current: Option<u64>, reported: u64) -> u64 {
+    current.map_or(reported, |at| at.max(reported))
 }
 
 /// Atomic 0600 write: readers see the old file or the new one, never a partial one.
@@ -238,13 +168,72 @@ pub fn file_name(key: &str) -> String {
         .collect()
 }
 
+impl Store {
+    /// A copy of session `key`'s record.
+    pub fn session(&self, key: &str) -> Option<SessionRec> {
+        self.read(|s| s.sessions.get(key).cloned())
+    }
+
+    /// Copies of the records `keep` accepts, by session key.
+    pub fn sessions_where(
+        &self,
+        keep: impl Fn(&SessionRec) -> bool,
+    ) -> HashMap<String, SessionRec> {
+        self.read(|s| {
+            (s.sessions.iter())
+                .filter(|(_, rec)| keep(rec))
+                .map(|(key, rec)| (key.clone(), rec.clone()))
+                .collect()
+        })
+    }
+
+    /// Records session `key` as `rec`, replacing any record it had.
+    pub fn insert_session(&self, key: &str, rec: SessionRec) {
+        self.update(|s| s.sessions.insert(key.to_string(), rec));
+    }
+
+    /// Applies `f` to session `key`'s record and saves it; `None`, changing nothing, when there
+    /// is no such session.
+    pub fn update_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> Option<T> {
+        self.update(|s| s.sessions.get_mut(key).map(f))
+    }
+
+    /// Applies `f` to session `key`'s record, starting an empty one when there is none, and
+    /// saves it.
+    pub fn upsert_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> T {
+        self.update(|s| f(s.sessions.entry(key.to_string()).or_default()))
+    }
+
+    /// Applies `f` to every record, by session key, in one change saved once, and collects
+    /// what it returns.
+    pub fn update_sessions<T>(
+        &self,
+        mut f: impl FnMut(&str, &mut SessionRec) -> Option<T>,
+    ) -> Vec<T> {
+        self.update(|s| {
+            (s.sessions.iter_mut())
+                .filter_map(|(key, rec)| f(key, rec))
+                .collect()
+        })
+    }
+}
+
+/// Moves the single session id of a record from before per-runner ids into place.
+fn upgrade(rec: &mut SessionRec) {
+    if let Some(id) = rec.agent_session_id.take() {
+        let runner = rec.agent_runner.take().unwrap_or_default();
+        rec.agent_sessions.entry(runner).or_insert(id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::Runner;
 
     fn load(json: &str) -> SessionRec {
         let mut rec: SessionRec = serde_json::from_str(json).unwrap();
-        rec.upgrade();
+        upgrade(&mut rec);
         rec
     }
 
@@ -274,6 +263,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_and_keeps_an_existing_state_file() {
+        let dir = std::env::temp_dir().join(format!("mothership-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let old = serde_json::json!({
+            "linear": {"access_token": "lin", "refresh_token": "r"},
+            "sessions": {"s1": {"issue_id": "i1", "held": "later", "claude_session_id": "c1"}},
+            "claude_resets_at": 200,
+            "github_user": {"access_token": "gh", "expires_at": null},
+            "mise_installed": {"app": "h1"},
+        });
+        std::fs::write(&path, old.to_string()).unwrap();
+        let store = Store::open(path.clone()).unwrap();
+        assert_eq!(store.linear_tokens().access_token, "lin");
+        assert_eq!(store.github_user().unwrap().access_token, "gh");
+        assert_eq!(store.mise_installed("app").as_deref(), Some("h1"));
+        let rec = store.session("s1").unwrap();
+        assert_eq!(rec.resume(Runner::Claude).as_deref(), Some("c1"));
+        store.note_claude_limit(100);
+        assert_eq!(store.claude_resets_at(), Some(200), "the later reset stays");
+        let held = store.update_sessions(|key, rec| Some((key.to_string(), rec.held.take()?)));
+        assert_eq!(held, [("s1".to_string(), "later".to_string())]);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["linear"], old["linear"]);
+        assert_eq!(saved["claude_resets_at"], 200);
+        assert_eq!(saved["mise_installed"], old["mise_installed"]);
+        assert_eq!(saved["sessions"]["s1"]["agent_sessions"]["claude"], "c1");
+        assert!(saved["sessions"]["s1"]["held"].is_null());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn writes_replace_the_file_whole_and_private() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("mothership-store-{}", std::process::id()));
@@ -288,6 +310,13 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "no temporary file left behind");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_later_reset() {
+        assert_eq!(later(None, 100), 100);
+        assert_eq!(later(Some(200), 100), 200);
+        assert_eq!(later(Some(100), 200), 200);
     }
 
     #[test]

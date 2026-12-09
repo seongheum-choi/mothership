@@ -131,21 +131,21 @@ pub(super) async fn post_form<T: DeserializeOwned>(
 /// no login yet, or a failed refresh) leaves agents with `AGENT_ENV`'s `GH_TOKEN`.
 pub async fn for_turn(user: &UserToken) -> Option<String> {
     let _guard = user.lock.lock().await;
-    let tokens = user.store.read(|s| s.github_user.clone())?;
+    let tokens = user.store.github_user()?;
     if !tokens.needs_refresh(now_secs()) {
         return Some(tokens.access_token);
     }
     match refresh(user, &tokens.refresh_token).await {
         Ok(Answer::Tokens(fresh)) => {
             let token = fresh.access_token.clone();
-            user.store.update(|s| s.github_user = Some(fresh));
+            user.store.set_github_user(Some(fresh));
             tracing::info!("GitHub user token refreshed");
             Some(token)
         }
         Ok(Answer::Refused(error, _)) if error == "bad_refresh_token" => {
             // An expired or revoked refresh token never works again: drop the login so the
             // next start asks for a new one.
-            user.store.update(|s| s.github_user = None);
+            user.store.set_github_user(None);
             tracing::error!(
                 "GitHub refused the refresh token; agents use AGENT_ENV's GH_TOKEN until a \
                  restart logs in again"

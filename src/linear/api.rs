@@ -102,12 +102,12 @@ impl Api {
 
     /// GraphQL call that refreshes the OAuth token once on an auth failure (tokens expire after 24h).
     pub(super) async fn graphql(&self, query: &str, variables: Value) -> Result<Value> {
-        let token = self.store.read(|s| s.linear.access_token.clone());
+        let token = self.store.linear_tokens().access_token;
         if let Some(data) = request(self, &token, query, variables.clone()).await? {
             return Ok(data);
         }
         self.refresh(&token).await?;
-        let token = self.store.read(|s| s.linear.access_token.clone());
+        let token = self.store.linear_tokens().access_token;
         request(self, &token, query, variables)
             .await?
             .context("Linear GraphQL: token rejected right after a refresh")
@@ -130,7 +130,7 @@ impl Api {
     /// tokens, so two concurrent refreshes would invalidate each other.
     pub(super) async fn refresh(&self, stale: &str) -> Result<()> {
         let _guard = self.refresh_lock.lock().await;
-        let current = self.store.read(|s| s.linear.clone());
+        let current = self.store.linear_tokens();
         if current.access_token != stale {
             return Ok(());
         }
@@ -152,7 +152,7 @@ impl Api {
                 .context("refreshed Linear token kept out of the store")?,
             Err(e) => tracing::warn!("workspace lookup after token refresh failed: {e:#}"),
         }
-        self.store.update(|s| s.linear = tokens);
+        self.store.set_linear_tokens(tokens);
         tracing::info!("Linear token refreshed");
         Ok(())
     }
