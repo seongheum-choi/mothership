@@ -80,13 +80,12 @@ pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: Issu
         return;
     }
     let store = &instance.store;
-    store.update_sessions(|_, r| {
+    store.update_each_session(|r| {
         if r.issue_id == issue_id {
             r.closed = true;
         }
-        None::<()>
     });
-    let workspaces = removable_workspaces(&store.sessions_where(|_| true), issue_id);
+    let workspaces = store.read_sessions(|s| removable_workspaces(s, issue_id));
     let (repos, env) = (instance.repos(), instance.agent_env("linear"));
     for (workspace, (sid, recorded)) in workspaces {
         let main_clone = match recorded {
@@ -109,8 +108,7 @@ pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: Issu
         // Waits for a stopped turn to release the worktree. A prompt may have reopened the
         // issue, or another issue's session taken the worktree, in the meantime.
         let _guard = instance.lock_workspace(&workspace).await;
-        if !removable_workspaces(&store.sessions_where(|_| true), issue_id).contains_key(&workspace)
-        {
+        if !store.read_sessions(|s| removable_workspaces(s, issue_id).contains_key(&workspace)) {
             tracing::info!(
                 "[{sid}] keeping worktree {}: an open session uses it again",
                 workspace.display()
@@ -141,11 +139,10 @@ pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: Issu
                 }
             }
         }
-        store.update_sessions(|_, r| {
+        store.update_each_session(|r| {
             if r.issue_id == issue_id && r.workspace.as_ref() == Some(&workspace) {
                 r.workspace = None;
             }
-            None::<()>
         });
     }
     // After the worktree locks, so the stopped turns are gone; a reopened session keeps its own.

@@ -79,9 +79,11 @@ impl Store {
 
     /// Stores `seed`, the configured tokens, unless a Linear token is stored already.
     pub fn seed_linear_tokens(&self, seed: &Tokens) {
-        if self.read(|s| s.linear.access_token.is_empty()) {
-            self.update(|s| s.linear = seed.clone());
-        }
+        self.update(|s| {
+            if s.linear.access_token.is_empty() {
+                s.linear = seed.clone();
+            }
+        });
     }
 
     /// The GitHub App user token agents get as `GH_TOKEN`, from the device flow login.
@@ -174,6 +176,11 @@ impl Store {
         self.read(|s| s.sessions.get(key).cloned())
     }
 
+    /// What `f` reads of the records, by session key, without copying them.
+    pub fn read_sessions<T>(&self, f: impl FnOnce(&HashMap<String, SessionRec>) -> T) -> T {
+        self.read(|s| f(&s.sessions))
+    }
+
     /// Copies of the records `keep` accepts, by session key.
     pub fn sessions_where(
         &self,
@@ -202,6 +209,11 @@ impl Store {
     /// saves it.
     pub fn upsert_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> T {
         self.update(|s| f(s.sessions.entry(key.to_string()).or_default()))
+    }
+
+    /// Applies `f` to every record in one change saved once.
+    pub fn update_each_session(&self, f: impl FnMut(&mut SessionRec)) {
+        self.update(|s| s.sessions.values_mut().for_each(f));
     }
 
     /// Applies `f` to every record, by session key, in one change saved once, and collects

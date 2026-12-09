@@ -94,9 +94,11 @@ pub(super) async fn find_issue(
 /// The repository the new session works in: the one another session of the issue works in,
 /// when it is among `names`, else the first of them.
 pub(super) fn repo_for(store: &Store, issue_id: &str, names: &[&str]) -> String {
-    let used = (store.sessions_where(|r| r.issue_id == issue_id).values()).find_map(|r| {
-        let repo = r.repo.as_deref()?;
-        names.iter().find(|n| n.eq_ignore_ascii_case(repo)).copied()
+    let used = store.read_sessions(|s| {
+        (s.values().filter(|r| r.issue_id == issue_id)).find_map(|r| {
+            let repo = r.repo.as_deref()?;
+            names.iter().find(|n| n.eq_ignore_ascii_case(repo)).copied()
+        })
     });
     used.or(names.first().copied())
         .expect("feedback reaches here only from a watched repository")

@@ -63,10 +63,12 @@ impl Linear {
             // waits here, and finds the session recorded as opened by mothership.
             let guard = self.opening.lock().await;
             // A second mention that arrived while the first one opened the session joins it.
-            let existing = (linear.instance().store)
-                .sessions_where(|r| r.pull_request.as_ref().is_some_and(|own| own.is(&pr)))
-                .into_keys()
-                .next();
+            let existing = linear.instance().store.read_sessions(|s| {
+                let mut owning = s
+                    .iter()
+                    .filter(|(_, r)| (r.pull_request.as_ref()).is_some_and(|own| own.is(&pr)));
+                owning.next().map(|(sid, _)| sid.clone())
+            });
             if let Some(sid) = existing {
                 drop(guard);
                 start_turn(linear, &sid, issue, prompt, None).await;
