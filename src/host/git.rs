@@ -73,7 +73,7 @@ struct Plan {
     base: String,
     target: String,
     /// The `.claude` the target has.
-    files: claude_dir::Files,
+    files: super::rebuild::Files,
 }
 
 impl Host {
@@ -98,7 +98,7 @@ impl Host {
             first.status
         };
         let tail = super::process::tail(&output, 20);
-        let tail = match super::request::write_new(log, &output) {
+        let tail = match super::files::write_new(log, &output) {
             Ok(()) => format!("{tail}\n\nWhole output: {}", log.display()),
             Err(e) => format!("{tail}\n\nWhole output not kept: {e}"),
         };

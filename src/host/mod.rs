@@ -12,6 +12,7 @@ mod clone;
 mod codex;
 mod command;
 mod container;
+mod files;
 mod git;
 mod git_run;
 mod git_state;
@@ -124,7 +125,7 @@ pub fn reset_run_root(state: &Path) -> std::io::Result<()> {
     // Here, where no session or run may write, rather than in a run's own directory: a session
     // could swap the filter in its directory before its next Codex turn.
     if let Some(filter) = seccomp::filter() {
-        request::write_new(&root.join(seccomp::FILE), &filter)?;
+        files::write_new(&root.join(seccomp::FILE), &filter)?;
     }
     private_dir(&codex::state_root(state))
 }

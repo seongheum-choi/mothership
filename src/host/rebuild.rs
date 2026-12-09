@@ -4,20 +4,23 @@
 //! unconfined, to change anything outside `.claude`. Nothing is moved, and nothing is made
 //! outside `.claude`, where the session could reach it.
 
-use super::claude_dir::Files;
 use rustix::{
     fs::{AtFlags, Dir, Mode, OFlags},
     io::Errno,
 };
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
     io::{self, Write},
     os::{
         fd::OwnedFd,
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
+
+/// The files a tree must have, with their contents: path, bytes, executable.
+pub(super) type Files = BTreeMap<PathBuf, (Vec<u8>, bool)>;
 
 /// Empties `workspace/.claude` but for the entries named in `kept` that are still the file or
 /// directory (device, inode) given there, then writes `files` into it.

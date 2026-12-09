@@ -4,9 +4,8 @@
 //! names, and removing it however the run ends.
 
 use super::{
-    Host,
+    Host, files,
     process::{drained, keep_end, tail},
-    request,
     runtime::RUNTIME_ENV,
     sandbox::{SandboxRun, run_args},
 };
@@ -30,7 +29,7 @@ impl Host {
         let image = self.sandbox_image.as_deref().ok_or(
             "this repository has no `sandbox_image` in repos.json, so nothing runs in a sandbox",
         )?;
-        let name = format!("mothership-sandbox-{}", request::unique());
+        let name = format!("mothership-sandbox-{}", files::unique());
         let args = run_args(&name, image, &self.cwd, &run.limits)?;
         // Declared before the container, so the runtime is held until it is removed.
         let _lease = self.container_runtime.acquire().await?;
@@ -67,8 +66,8 @@ impl Host {
         }
         let (mut output, complaints) = tokio::join!(drained(output), drained(complaints));
         output.extend(complaints);
-        let log = request::log(&self.runs, id);
-        let log = match request::write_new(&log, &output) {
+        let log = files::log(&self.runs, id);
+        let log = match files::write_new(&log, &output) {
             Ok(()) => log.display().to_string(),
             Err(e) => format!("not kept: {e}"),
         };
@@ -102,7 +101,7 @@ impl Host {
             let cap = PER_FILE.min(left);
             let fetched = self.fetch(name, file, cap).await.and_then(|bytes| {
                 let path = self.runs.join(format!("{id}.artifact.{file}"));
-                request::write_new(&path, &bytes).map_err(|e| e.to_string())?;
+                files::write_new(&path, &bytes).map_err(|e| e.to_string())?;
                 Ok((path, bytes.len() as u64))
             });
             match fetched {

@@ -1,7 +1,7 @@
 //! Watching a session's directory for run requests while its turn lasts, and serving them one
 //! at a time.
 
-use super::{Host, Request, process, request};
+use super::{Host, Request, files, process, request};
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
@@ -40,7 +40,7 @@ pub fn watch(key: String, host: Host) -> Watch {
             // read requests from or write answers to.
             let real = std::fs::symlink_metadata(&host.runs).is_ok_and(|m| m.is_dir());
             let pending = if real {
-                request::pending(&host.runs)
+                files::pending(&host.runs)
             } else {
                 Vec::new()
             };
@@ -48,14 +48,14 @@ pub fn watch(key: String, host: Host) -> Watch {
                 if failed.contains(&id) {
                     continue;
                 }
-                let outcome = match request::read_plain(&request::request(&host.runs, &id)) {
+                let outcome = match files::read_plain(&files::request(&host.runs, &id)) {
                     Ok(text) => match request::parse(&text, &host.sandbox_limits) {
                         Ok(req) => host.serve(&key, &id, &req).await,
                         Err(e) => Err(format!("refused: {e}")),
                     },
                     Err(e) => Err(format!("unreadable request: {e}")),
                 };
-                if let Err(e) = request::write_answer(&host.runs, &id, outcome) {
+                if let Err(e) = files::write_answer(&host.runs, &id, outcome) {
                     tracing::warn!("[{key}] cannot answer run {id}: {e}");
                     failed.insert(id);
                 }
@@ -79,11 +79,11 @@ impl Host {
             Ok(dir) => match req {
                 Request::Codex(run) => self.codex(&dir.0, run).await,
                 Request::Command(name) => {
-                    self.command(&dir.0, name, &request::log(&self.runs, id))
+                    self.command(&dir.0, name, &files::log(&self.runs, id))
                         .await
                 }
                 Request::Sandbox(run) => self.sandbox(id, run).await,
-                Request::Git(op) => self.git(&dir.0, *op, &request::log(&self.runs, id)).await,
+                Request::Git(op) => self.git(&dir.0, *op, &files::log(&self.runs, id)).await,
             },
             Err(e) => Err(format!("cannot make a directory for the run: {e}")),
         };

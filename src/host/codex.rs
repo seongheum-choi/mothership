@@ -1,7 +1,7 @@
 //! A Codex run, and a Codex runner turn: `codex exec` with Codex's own sandbox off, since the
 //! profile is the sandbox.
 
-use super::{Host, request, seatbelt};
+use super::{Host, files, request, seatbelt};
 use crate::{
     agent::{Confined, Launch},
     config::Config,
@@ -204,7 +204,7 @@ impl Host {
         ];
         if let Some(schema) = &run.schema {
             let file = dir.join("schema.json");
-            request::write_new(&file, schema.to_string().as_bytes()).map_err(|e| e.to_string())?;
+            files::write_new(&file, schema.to_string().as_bytes()).map_err(|e| e.to_string())?;
             args.extend(["--output-schema".into(), file.display().to_string()]);
         }
         if let Some(model) = &run.model {
@@ -220,7 +220,7 @@ impl Host {
             .confined(profile, dir, &codex, &args, Some(&run.prompt))
             .await?;
         // Codex's commands could have put a link where its final message goes.
-        let text = request::read_plain(&last).unwrap_or_default();
+        let text = files::read_plain(&last).unwrap_or_default();
         if !out.status.success() || text.trim().is_empty() {
             return Err(format!(
                 "codex exited ({}): {}",
