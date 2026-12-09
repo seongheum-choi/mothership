@@ -4,10 +4,12 @@
 pub mod limits;
 mod review;
 mod runner;
+mod session_rec;
 mod tokens;
 
 pub use review::ReviewBackend;
 pub use runner::{EFFORTS, ModelFields, Runner, check_effort, efforts};
+pub use session_rec::{Launched, PullRequestRef, Replaced, SessionRec};
 pub use tokens::{Tokens, UserTokens};
 
 use std::path::PathBuf;

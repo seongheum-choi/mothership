@@ -7,14 +7,13 @@ use std::time::Duration;
 
 impl<S: Surface> Turn<'_, S> {
     pub(super) fn log_start(&self, launch: &Launch) {
-        let label = self.instance.store.read(|s| {
-            let rec = s.sessions.get(self.key)?;
+        let label = self.instance.store.session(self.key).and_then(|rec| {
             let label = if rec.identifier.is_empty() {
-                &rec.title
+                rec.title
             } else {
-                &rec.identifier
+                rec.identifier
             };
-            Some(label.clone()).filter(|l| !l.is_empty())
+            Some(label).filter(|l| !l.is_empty())
         });
         let models = &launch.models;
         tracing::info!(

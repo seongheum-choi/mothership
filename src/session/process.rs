@@ -76,15 +76,11 @@ impl<S: Surface> Turn<'_, S> {
                         match event {
                             Event::Started { session_id } => {
                                 started = true;
-                                instance.store.update(|s| {
-                                    s.sessions.entry(key.to_string()).or_default().set_resume(runner, session_id);
-                                });
+                                instance.store.upsert_session(key, |rec| rec.set_resume(runner, session_id));
                             }
                             Event::Limited { resets_at } => {
                                 if let Some(at) = resets_at {
-                                    instance.store.update(|s| {
-                                        s.claude_resets_at = Some(limit::later(s.claude_resets_at, at));
-                                    });
+                                    instance.store.note_claude_limit(at);
                                 }
                                 limited = Some(resets_at);
                             }

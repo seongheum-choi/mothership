@@ -19,7 +19,7 @@ struct Authorization {
 /// Starts the device flow when the app is set up and no login is stored. A code that expires
 /// unused is not renewed; the next start asks again.
 pub fn start(user: Option<&Arc<UserToken>>) {
-    let Some(user) = user.filter(|u| u.store.read(|s| s.github_user.is_none())) else {
+    let Some(user) = user.filter(|u| u.store.github_user().is_none()) else {
         return;
     };
     let user = Arc::clone(user);
@@ -59,7 +59,7 @@ async fn login(user: &UserToken) -> Result<()> {
         tokio::time::sleep(Duration::from_secs(interval)).await;
         match grant(user, &form).await?.answer(now_secs()) {
             Answer::Tokens(tokens) => {
-                user.store.update(|s| s.github_user = Some(tokens));
+                user.store.set_github_user(Some(tokens));
                 tracing::info!("GitHub App login done; agents get its user token as GH_TOKEN");
                 return Ok(());
             }

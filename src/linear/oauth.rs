@@ -16,7 +16,7 @@ use std::{collections::HashMap, sync::Arc};
 pub(super) async fn authorize(
     State(api): State<Arc<Api>>,
 ) -> Result<Redirect, (StatusCode, &'static str)> {
-    if api.store.read(|s| !s.linear.access_token.is_empty()) {
+    if !api.store.linear_tokens().access_token.is_empty() {
         return Err((StatusCode::FORBIDDEN, "already installed"));
     }
     let state = random_hex(16);
@@ -76,7 +76,7 @@ pub(super) async fn callback(
             "this instance serves another Linear workspace".into(),
         );
     }
-    api.store.update(|s| s.linear = tokens);
+    api.store.set_linear_tokens(tokens);
     (
         StatusCode::OK,
         "Linear authorized. You can close this tab.".into(),

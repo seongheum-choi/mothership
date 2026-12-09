@@ -1,7 +1,7 @@
 //! The session's git worktree: cut on the first turn, remembered, and cut again when it is gone.
 
 use super::Linear;
-use crate::{repos::Repo, store::SessionRec, worktree};
+use crate::{repos::Repo, shared::SessionRec, worktree};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -44,11 +44,9 @@ impl Linear {
             mise.start();
         }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);
-        self.api.store.update(|s| {
-            if let Some(r) = s.sessions.get_mut(key) {
-                r.workspace = Some(workspace.clone());
-                r.branch = Some(branch.clone());
-            }
+        self.api.store.update_session(key, |r| {
+            r.workspace = Some(workspace.clone());
+            r.branch = Some(branch.clone());
         });
         Ok((workspace, branch))
     }
@@ -177,7 +175,7 @@ mod tests {
             ..SessionRec::default()
         };
         assert_eq!(dir_name(&rec), "SH-7");
-        rec.pull_request = Some(crate::store::PullRequestRef {
+        rec.pull_request = Some(crate::shared::PullRequestRef {
             number: 12,
             ..Default::default()
         });

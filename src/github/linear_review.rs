@@ -7,10 +7,7 @@ use super::{
     feedback::Head,
     open::{find_issue, repo_for},
 };
-use crate::{
-    linear::ReviewSessions,
-    store::{PullRequestRef, Store},
-};
+use crate::{linear::ReviewSessions, shared::PullRequestRef, store::Store};
 use serde_json::Value;
 
 /// What a session opened on a pull request works on.

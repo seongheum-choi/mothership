@@ -5,7 +5,7 @@
 use super::{Linear, start::start_turn};
 use crate::{
     session::Registry,
-    store::{PullRequestRef, SessionRec},
+    shared::{PullRequestRef, SessionRec},
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -63,12 +63,10 @@ impl Linear {
             // waits here, and finds the session recorded as opened by mothership.
             let guard = self.opening.lock().await;
             // A second mention that arrived while the first one opened the session joins it.
-            let existing = linear.instance().store.read(|s| {
-                s.sessions
-                    .iter()
-                    .find(|(_, r)| r.pull_request.as_ref().is_some_and(|own| own.is(&pr)))
-                    .map(|(sid, _)| sid.clone())
-            });
+            let existing = (linear.instance().store)
+                .sessions_where(|r| r.pull_request.as_ref().is_some_and(|own| own.is(&pr)))
+                .into_keys()
+                .next();
             if let Some(sid) = existing {
                 drop(guard);
                 start_turn(linear, &sid, issue, prompt, None).await;
@@ -93,10 +91,7 @@ impl Linear {
                 .context("agentSessionCreateOnIssue returned no session")?
                 .to_string();
             let rec = pull_request_rec(issue, repo, branch, pr.clone());
-            linear
-                .instance()
-                .store
-                .update(|s| s.sessions.insert(sid.clone(), rec));
+            linear.instance().store.insert_session(&sid, rec);
             sid
         };
         if let Err(e) = self.set_summary(&sid, &summary(&pr, title)).await {
@@ -110,11 +105,7 @@ impl Linear {
     /// nothing: the turn is already under way.
     pub(super) async fn opened_here(&self, sid: &str) -> bool {
         let _guard = self.opening.lock().await;
-        self.api.store.read(|s| {
-            s.sessions
-                .get(sid)
-                .is_some_and(|r| r.pull_request.is_some())
-        })
+        (self.api.store.session(sid)).is_some_and(|r| r.pull_request.is_some())
     }
 
     async fn set_summary(&self, sid: &str, summary: &str) -> Result<()> {

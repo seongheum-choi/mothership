@@ -84,7 +84,7 @@ async fn fetch_head(github: &GitHub, repo: &str, number: u64) -> Result<Head> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{github::tests::origins, store::SessionRec};
+    use crate::{github::tests::origins, shared::SessionRec};
     use std::collections::HashMap;
 
     fn open(found: Option<Found>) -> Option<String> {
@@ -108,7 +108,7 @@ mod tests {
             ("unknown".to_string(), rec(None, 9)),
         ]);
         let gh = origins();
-        let pr = crate::store::PullRequestRef::default();
+        let pr = crate::shared::PullRequestRef::default();
         let find = |full_name| {
             open(sessions::find(
                 &sessions,

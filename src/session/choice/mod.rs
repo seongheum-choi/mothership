@@ -14,8 +14,9 @@ use crate::{
     agent::{Models, limit},
     config::ModelDefaults,
     instance::Instance,
+    shared::{Launched, SessionRec},
     shared::{ModelFields, Runner, efforts},
-    store::{Launched, SessionRec, Store},
+    store::Store,
 };
 use scope::{Source, candidates, from_label, from_message, label_value, pick, pick_optional, say};
 
@@ -53,11 +54,9 @@ pub fn for_turn(instance: &Instance, key: &str, rec: &SessionRec, scopes: &Scope
         fallback: chosen.models.fallback.clone(),
         effort: chosen.models.effort.clone(),
     };
-    instance.store.update(|s| {
-        if let Some(rec) = s.sessions.get_mut(key) {
-            rec.launched = Some(launched);
-        }
-    });
+    instance
+        .store
+        .update_session(key, |rec| rec.launched = Some(launched));
     if !chosen.pinned
         && let Some(resets_at) = instance.claude_limit(chosen.runner)
     {
@@ -175,10 +174,7 @@ pub fn settle(store: &Store, key: &str, outcome: &Outcome) {
         Outcome::Failed(_) => true,
         Outcome::Stopped(_) => return,
     };
-    store.update(|s| {
-        let Some(rec) = s.sessions.get_mut(key) else {
-            return;
-        };
+    store.update_session(key, |rec| {
         let model = rec.model.clone();
         if settle_model(rec, failed) {
             tracing::warn!("[{key}] the turn on model {model:?} failed; going back");
@@ -201,7 +197,7 @@ fn settle_model(rec: &mut SessionRec, failed: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Replaced;
+    use crate::shared::Replaced;
 
     fn defaults(effort: Option<&str>) -> ModelDefaults {
         ModelDefaults {

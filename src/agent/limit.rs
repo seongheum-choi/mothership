@@ -38,12 +38,6 @@ fn executable(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The reset to keep when a turn reports one at `reported`: the later of the two. Two sessions
-/// hitting the limit at once would otherwise leave whichever wrote last, shortening the wait.
-pub fn later(current: Option<u64>, reported: u64) -> u64 {
-    current.map_or(reported, |at| at.max(reported))
-}
-
 /// The thought that opens a turn moved to Codex as Claude Code hit its limit.
 pub fn switched(resets_at: Option<u64>) -> String {
     let until = resets_at.map_or_else(String::new, |t| format!(" until {}", utc(t)));
@@ -173,12 +167,5 @@ mod tests {
         for dir in [plain, dangling, runnable] {
             std::fs::remove_dir_all(dir).unwrap();
         }
-    }
-
-    #[test]
-    fn keeps_the_later_reset() {
-        assert_eq!(later(None, 100), 100);
-        assert_eq!(later(Some(200), 100), 200);
-        assert_eq!(later(Some(100), 200), 200);
     }
 }

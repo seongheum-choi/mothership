@@ -134,9 +134,7 @@ async fn handle(hook: Arc<Hook>, p: Value) {
     if let Destination::Stream { topic, .. } = &dest
         && let Some(channel) = message["display_recipient"].as_str()
     {
-        let cursor = hook
-            .store
-            .read(|s| s.sessions.get(&key).and_then(|r| r.cursor));
+        let cursor = hook.store.session(&key).and_then(|r| r.cursor);
         match client
             .topic_messages(channel, topic, CONTEXT_MESSAGES)
             .await
@@ -162,8 +160,7 @@ async fn handle(hook: Arc<Hook>, p: Value) {
         message["sender_full_name"].as_str().unwrap_or_default(),
         message["sender_email"].as_str().unwrap_or_default(),
     );
-    hook.store.update(|s| {
-        let rec = s.sessions.entry(key.clone()).or_default();
+    hook.store.upsert_session(&key, |rec| {
         rec.title = location;
         rec.cursor = Some(message_id);
     });

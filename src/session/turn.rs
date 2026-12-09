@@ -146,10 +146,7 @@ impl<S: Surface> Turn<'_, S> {
             tracing::warn!("[{key}] {text}");
             surface.update(key, Update::thought(text)).await;
             launch.runner = Runner::Codex;
-            launch.resume = instance.store.read(|s| {
-                let rec = s.sessions.get(key);
-                rec.and_then(|r| r.resume(Runner::Codex))
-            });
+            launch.resume = (instance.store.session(key)).and_then(|r| r.resume(Runner::Codex));
             self.drive(launch, &mut prompt, tickets, rx, queued, progress)
                 .await?;
         }

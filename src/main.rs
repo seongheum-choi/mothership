@@ -56,14 +56,8 @@ async fn serve() -> Result<()> {
     let tunnel = cfg.tunnel.take();
     let app = app::App::new(cfg)?;
     // What closed sessions left running when an instance stopped before killing it.
-    let closed: Vec<String> = app.store.read(|s| {
-        s.sessions
-            .iter()
-            .filter(|(_, r)| r.closed)
-            .map(|(k, _)| k.clone())
-            .collect()
-    });
-    session::orphans::kill_left(&app.cfg, closed.iter().map(String::as_str));
+    let closed = app.store.sessions_where(|r| r.closed);
+    session::orphans::kill_left(&app.cfg, closed.keys().map(String::as_str));
     // Before `/status` reports `draining`: without a handler, SIGUSR1 would end the process.
     tokio::spawn(drain_signals(app.clone(), drain_signal_streams()?));
 
@@ -92,7 +86,7 @@ async fn serve() -> Result<()> {
             "LINEAR_WORKSPACE is not set: whichever workspace installs the app first is pinned"
         );
     }
-    if app.store.read(|s| s.linear.access_token.is_empty()) {
+    if app.store.linear_tokens().access_token.is_empty() {
         tracing::warn!(
             "no Linear token yet: open {}/oauth/authorize; webhooks are refused until then",
             app.cfg.base_url
