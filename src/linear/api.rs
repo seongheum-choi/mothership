@@ -1,7 +1,7 @@
 //! Linear GraphQL with the stored OAuth token, refreshed when it expires, the agent session
 //! mutations sessions make, and the token requests installing the app makes.
 
-use super::pin::{VIEWER_ORGANIZATION, Workspace};
+use super::pin::{Pin, VIEWER_ORGANIZATION, Workspace};
 use crate::{config::LinearConfig, shared::Tokens, store::Store};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -20,8 +20,8 @@ pub struct Api {
     /// Where the OAuth tokens are kept.
     pub(super) store: Arc<Store>,
     refresh_lock: tokio::sync::Mutex<()>,
-    /// The one workspace this instance serves; `None` until a token has been checked.
-    pub(super) workspace: Mutex<Option<Workspace>>,
+    /// The one workspace this instance serves.
+    pub(super) workspace: Pin,
     /// The `state` of the install in progress, which its callback must bring back.
     pub(super) oauth_state: Mutex<Option<String>>,
 }
@@ -77,12 +77,12 @@ impl Api {
         store: Arc<Store>,
     ) -> Self {
         Self {
+            workspace: Pin::new(cfg.workspace.clone()),
             cfg,
             redirect_uri: format!("{base_url}/callback"),
             http,
             store,
             refresh_lock: tokio::sync::Mutex::default(),
-            workspace: Mutex::default(),
             oauth_state: Mutex::default(),
         }
     }
@@ -117,7 +117,7 @@ impl Api {
     /// configured `LINEAR_WORKSPACE`.
     pub async fn pin_current(&self) -> Result<()> {
         let ws = self.current_workspace().await?;
-        self.pin(ws)
+        self.workspace.pin(ws)
     }
 
     /// The workspace of the stored token, refreshing the token if it has expired.
@@ -147,7 +147,7 @@ impl Api {
         // store the pair anyway: Linear has already rotated the refresh token, so dropping the
         // new pair would leave none that works, and a refresh grant cannot change workspace.
         match self.workspace_of(&tokens.access_token).await {
-            Ok(ws) => self
+            Ok(ws) => (self.workspace)
                 .pin(ws)
                 .context("refreshed Linear token kept out of the store")?,
             Err(e) => tracing::warn!("workspace lookup after token refresh failed: {e:#}"),

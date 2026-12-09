@@ -16,16 +16,18 @@ mod pr;
 mod prerouting;
 mod review_sessions;
 mod routing;
+mod settings;
 mod start;
 mod thread;
 mod webhook;
 mod worktree;
 
 pub use api::Api;
+pub use control::session_reply;
 pub use create::Opening;
-pub use launch::Settings;
 pub use on_pull_request::{FindPullRequest, PullRequestSession};
 pub use review_sessions::ReviewSessions;
+pub use settings::Settings;
 pub use start::release;
 
 use crate::{

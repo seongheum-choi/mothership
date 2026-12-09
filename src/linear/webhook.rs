@@ -3,6 +3,7 @@
 
 use super::{
     Api, Hook,
+    activity::unhandled,
     cleanup::{issue_change, on_issue_change},
     on_pull_request,
     pin::admits,
@@ -49,7 +50,7 @@ pub(super) async fn webhook(
     };
     let event = payload["type"].as_str().unwrap_or_default();
     let org = payload["organizationId"].as_str();
-    let pinned = api.pinned_id();
+    let pinned = api.workspace.id();
     if !admits(pinned.as_deref(), org) {
         tracing::warn!(
             "refused Linear webhook {event} from organization {} (pinned: {})",
@@ -156,14 +157,6 @@ async fn handle(hook: Arc<Hook>, p: Value) {
     };
     tracing::info!("[{sid}] linear {} on {}", p["action"], issue["identifier"]);
     start_turn(linear, sid, issue, prompt, request).await;
-}
-
-/// Logs why the session's event starts nothing and tells the requester, so no event is dropped
-/// unanswered.
-pub(super) async fn unhandled(api: &Api, sid: &str, reason: &str) {
-    tracing::warn!("[{sid}] not started: {reason}");
-    let content = json!({ "type": "error", "body": reason });
-    api.activity(sid, content, false).await;
 }
 
 /// Who called the agent, as their Linear user id and email: who delegated or mentioned it for

@@ -1,13 +1,21 @@
 //! How agent output reads in a Linear session: thoughts, actions, the todo checklist, and the
 //! session's plan showing a wait for background work.
 
-use super::Linear;
+use super::{Api, Linear};
 use crate::session::{Outcome, Wait};
 use anyhow::Result;
 use serde_json::{Value, json};
 
 pub(super) fn thought(body: &str) -> Value {
     json!({ "type": "thought", "body": body })
+}
+
+/// Logs why the session's event starts nothing and tells the requester, so no event is dropped
+/// unanswered.
+pub(super) async fn unhandled(api: &Api, sid: &str, reason: &str) {
+    tracing::warn!("[{sid}] not started: {reason}");
+    let content = json!({ "type": "error", "body": reason });
+    api.activity(sid, content, false).await;
 }
 
 /// Subagent output is marked so it reads as part of the step that started it.

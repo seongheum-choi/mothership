@@ -3,7 +3,7 @@
 //! that record. One that cannot be, or whose pull request a session already owns, is answered
 //! with the reason.
 
-use super::{Linear, create::pull_request_rec, start::start_turn, webhook::unhandled};
+use super::{Linear, activity::unhandled, create::pull_request_rec, start::start_turn};
 use crate::{
     session::Registry,
     sessions::{self, Found},

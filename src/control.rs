@@ -114,7 +114,7 @@ async fn handle(linear: &Arc<Registry<Linear>>, request: Request) -> Result<Stri
             issue,
             body,
             dry_run,
-        } => surface.session_reply(linear, &issue, &body, dry_run).await,
+        } => crate::linear::session_reply(linear, &issue, &body, dry_run).await,
     }
 }
 

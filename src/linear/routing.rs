@@ -1,6 +1,6 @@
 //! Which repository and mode a session works in, settled once from the issue and the request.
 
-use super::{Linear, activity::thought};
+use super::{Api, Linear, activity::thought, prerouting::pre_routing_repo};
 use crate::{
     modes,
     repos::{self, IssueFacts, Ref, Repo},
@@ -36,11 +36,10 @@ impl<'a> IssueLookup<'a> {
         }
     }
 
-    async fn get(&mut self, linear: &Linear, sid: &str) -> Option<&Value> {
+    async fn get(&mut self, api: &Api, sid: &str) -> Option<&Value> {
         if !self.done {
             self.done = true;
-            self.found = linear
-                .api
+            self.found = api
                 .issue_routing(self.issue_id)
                 .await
                 .inspect_err(|e| tracing::warn!("[{sid}] issue lookup failed: {e:#}"))
@@ -73,16 +72,16 @@ impl Linear {
                 ))),
             };
         }
-        if (workspace.is_some() || branch.is_some())
-            && self
-                .choose_pre_routing(sid, repos, workspace.as_deref(), branch.as_deref())
-                .await?
-        {
-            return Ok(());
+        if workspace.is_some() || branch.is_some() {
+            let found = pre_routing_repo(repos, workspace.as_deref(), branch.as_deref()).await;
+            if let Some((repo, reason)) = found.map_err(Blocked::Stuck)? {
+                self.settle(sid, repo, &reason).await;
+                return Ok(());
+            }
         }
         let null = Value::Null;
         let routing = if repos.len() > 1 {
-            lookup.get(self, sid).await
+            lookup.get(&self.api, sid).await
         } else {
             Some(&null)
         };
@@ -113,7 +112,7 @@ impl Linear {
         let (choice, picked) = if all.is_empty() {
             (None, choice::labels::Picked::default())
         } else {
-            let Some(issue) = lookup.get(self, sid).await else {
+            let Some(issue) = lookup.get(&self.api, sid).await else {
                 return Err(Blocked::Stuck(
                     "Could not look up the issue's labels to choose a mode. Reply to try again."
                         .into(),
