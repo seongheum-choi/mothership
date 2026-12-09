@@ -91,7 +91,7 @@ async fn forward(
     if upstream.status() != StatusCode::UNAUTHORIZED {
         return Ok(upstream);
     }
-    app.linear.surface.refresh(app, &token).await?;
+    app.linear.surface.api.refresh(&token).await?;
     let token = app.store.read(|s| s.linear.access_token.clone());
     send(app, method, headers, body, &token).await
 }

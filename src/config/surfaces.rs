@@ -5,6 +5,7 @@ use super::vars::Vars;
 use crate::shared::Tokens;
 use anyhow::{Result, bail};
 
+#[derive(Clone)]
 pub struct LinearConfig {
     pub client_id: String,
     pub client_secret: String,

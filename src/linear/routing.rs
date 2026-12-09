@@ -37,11 +37,12 @@ impl<'a> IssueLookup<'a> {
         }
     }
 
-    async fn get(&mut self, linear: &Linear, app: &App, sid: &str) -> Option<&Value> {
+    async fn get(&mut self, linear: &Linear, sid: &str) -> Option<&Value> {
         if !self.done {
             self.done = true;
             self.found = linear
-                .issue_routing(app, self.issue_id)
+                .api
+                .issue_routing(self.issue_id)
                 .await
                 .inspect_err(|e| tracing::warn!("[{sid}] issue lookup failed: {e:#}"))
                 .ok();
@@ -86,7 +87,7 @@ impl Linear {
         }
         let null = Value::Null;
         let routing = if repos.len() > 1 {
-            lookup.get(self, app, sid).await
+            lookup.get(self, sid).await
         } else {
             Some(&null)
         };
@@ -120,7 +121,7 @@ impl Linear {
         let (choice, picked) = if all.is_empty() {
             (None, choice::labels::Picked::default())
         } else {
-            let Some(issue) = lookup.get(self, app, sid).await else {
+            let Some(issue) = lookup.get(self, sid).await else {
                 return Err(Blocked::Stuck(
                     "Could not look up the issue's labels to choose a mode. Reply to try again."
                         .into(),
@@ -150,7 +151,7 @@ impl Linear {
         if let Some(c) = choice {
             tracing::info!("[{sid}] mode {} (label {})", c.mode.name, c.label);
             let note = format!("Mode: `{}` (label `{}`).", c.mode.name, c.label);
-            self.activity(app, sid, thought(&note), false).await;
+            self.api.activity(sid, thought(&note), false).await;
         }
         Ok(())
     }
@@ -165,7 +166,7 @@ impl Linear {
             }
         });
         let note = format!("Working in `{name}` ({reason}).");
-        self.activity(app, sid, thought(&note), false).await;
+        self.api.activity(sid, thought(&note), false).await;
     }
 }
 

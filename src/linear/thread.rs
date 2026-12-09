@@ -1,8 +1,7 @@
 //! An issue's agent sessions as Linear has them: each session, the root comment of its thread,
 //! the last report among all its activities, and a reply posted under that root comment.
 
-use super::Linear;
-use crate::app::App;
+use super::api::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
@@ -44,12 +43,10 @@ pub(super) struct Report {
     pub body: String,
 }
 
-impl Linear {
+impl Api {
     /// The issue `key` (an identifier like `SH-1`, or an id) and its agent sessions.
-    pub(super) async fn issue_sessions(&self, app: &App, key: &str) -> Result<IssueSessions> {
-        let data = self
-            .graphql(app, ISSUE_SESSIONS, json!({ "id": key }))
-            .await?;
+    pub(super) async fn issue_sessions(&self, key: &str) -> Result<IssueSessions> {
+        let data = self.graphql(ISSUE_SESSIONS, json!({ "id": key })).await?;
         let issue = data["issue"].clone();
         if issue.is_null() {
             bail!("Linear has no issue {key}");
@@ -65,12 +62,12 @@ impl Linear {
     /// The last report among all of session `sid`'s activities, reading every page: Linear's
     /// order within a page is not the order they were posted in, and the newest may be on the
     /// last page.
-    pub(super) async fn last_report(&self, app: &App, sid: &str) -> Result<Option<Report>> {
+    pub(super) async fn last_report(&self, sid: &str) -> Result<Option<Report>> {
         let mut after: Option<String> = None;
         let mut last = None;
         for _ in 0..MAX_PAGES {
             let vars = json!({ "id": sid, "first": PAGE, "after": after });
-            let data = self.graphql(app, ACTIVITIES, vars).await?;
+            let data = self.graphql(ACTIVITIES, vars).await?;
             let page = &data["agentSession"]["activities"];
             let nodes = page["nodes"].as_array().map_or(&[][..], Vec::as_slice);
             last = later(last, latest_report(nodes));
@@ -91,14 +88,13 @@ impl Linear {
     /// Posts `body` on the issue as a reply to `parent`. Returns the new comment's id.
     pub(super) async fn reply_in_thread(
         &self,
-        app: &App,
         issue_id: &str,
         parent: &str,
         body: &str,
     ) -> Result<String> {
         let input = json!({ "issueId": issue_id, "parentId": parent, "body": body });
         let data = self
-            .graphql(app, COMMENT_CREATE, json!({ "input": input }))
+            .graphql(COMMENT_CREATE, json!({ "input": input }))
             .await?;
         if data["commentCreate"]["success"] != true {
             bail!("commentCreate did not succeed");

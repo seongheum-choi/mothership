@@ -146,7 +146,7 @@ impl Linear {
         if prs.is_empty() {
             return;
         }
-        if let Err(e) = self.add_external_urls(app, key, &prs).await {
+        if let Err(e) = self.add_external_urls(key, &prs).await {
             tracing::warn!("[{key}] adding pull request links failed: {e:#}");
             return;
         }
@@ -157,17 +157,13 @@ impl Linear {
         });
     }
 
-    async fn add_external_urls(
-        &self,
-        app: &App,
-        session_id: &str,
-        prs: &[PullRequest],
-    ) -> Result<()> {
+    async fn add_external_urls(&self, session_id: &str, prs: &[PullRequest]) -> Result<()> {
         let urls: Vec<_> = prs
             .iter()
             .map(|pr| json!({ "label": pr.label, "url": pr.url }))
             .collect();
-        self.update_session(app, session_id, json!({ "addedExternalUrls": urls }))
+        self.api
+            .update_session(session_id, json!({ "addedExternalUrls": urls }))
             .await
     }
 }

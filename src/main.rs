@@ -99,7 +99,8 @@ async fn serve() -> Result<()> {
     } else {
         app.linear
             .surface
-            .pin_current(&app)
+            .api
+            .pin_current()
             .await
             .context("pinning the Linear workspace")?;
         // Prompts held for the restart that started this process.

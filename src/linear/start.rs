@@ -66,7 +66,7 @@ pub(super) async fn start_turn(
                 json!({ "type": "error", "body": problem })
             }
         };
-        linear.activity(app, sid, content, false).await;
+        linear.api.activity(sid, content, false).await;
         return;
     }
     let pending = app.store.update(|s| {

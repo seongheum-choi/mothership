@@ -1,7 +1,7 @@
 //! Installing the app: the OAuth authorization redirect and the callback that stores the
 //! tokens once their workspace is the one this instance serves.
 
-use super::{Linear, api};
+use super::Linear;
 use crate::{app::App, shared::Tokens, store::random_hex};
 use anyhow::Result;
 use axum::{
@@ -69,7 +69,13 @@ pub(super) async fn callback(
             );
         }
     };
-    let ws = match api::workspace_of(&app, &tokens.access_token).await {
+    let ws = match app
+        .linear
+        .surface
+        .api
+        .workspace_of(&tokens.access_token)
+        .await
+    {
         Ok(ws) => ws,
         Err(e) => {
             return (
@@ -78,7 +84,7 @@ pub(super) async fn callback(
             );
         }
     };
-    if let Err(e) = linear.pin(&app, ws) {
+    if let Err(e) = linear.api.pin(ws) {
         // The details name workspaces, so they stay in the log, not the public response.
         tracing::warn!("refused Linear install: {e:#}");
         return (
@@ -96,14 +102,12 @@ pub(super) async fn callback(
 impl Linear {
     async fn exchange_code(&self, app: &App, code: &str) -> Result<Tokens> {
         let redirect_uri = format!("{}/callback", app.cfg.base_url);
-        self.token_request(
-            app,
-            &[
+        self.api
+            .token_request(&[
                 ("grant_type", "authorization_code"),
                 ("code", code),
                 ("redirect_uri", &redirect_uri),
-            ],
-        )
-        .await
+            ])
+            .await
     }
 }

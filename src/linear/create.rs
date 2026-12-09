@@ -31,10 +31,10 @@ pub struct Opening<'a> {
 impl Linear {
     /// The issue `key` (`ACME-593`) with the fields a session records; `None` when Linear has no
     /// such issue.
-    pub async fn issue_by_key(&self, app: &App, key: &str) -> Result<Option<Value>> {
+    pub async fn issue_by_key(&self, key: &str) -> Result<Option<Value>> {
         let data = self
+            .api
             .graphql(
-                app,
                 "query($id: String!) { issue(id: $id) { id identifier title url description } }",
                 json!({ "id": key }),
             )
@@ -78,8 +78,7 @@ impl Linear {
             // Every `created` webhook waits on this lock, so a call that hangs must not hold it.
             // Should Linear still create the session after the timeout, its `created` webhook
             // starts it as any other.
-            let create = self.graphql(
-                app,
+            let create = self.api.graphql(
                 "mutation($input: AgentSessionCreateOnIssue!) { \
                  agentSessionCreateOnIssue(input: $input) { success agentSession { id } } }",
                 json!({ "input": {
@@ -113,7 +112,7 @@ impl Linear {
             });
             sid
         };
-        if let Err(e) = self.set_summary(app, &sid, &summary(&pr, title)).await {
+        if let Err(e) = self.set_summary(&sid, &summary(&pr, title)).await {
             tracing::warn!("[{sid}] naming the session after {label} failed: {e:#}");
         }
         start_turn(app, &sid, issue, prompt, None).await;
@@ -131,8 +130,9 @@ impl Linear {
         })
     }
 
-    async fn set_summary(&self, app: &App, sid: &str, summary: &str) -> Result<()> {
-        self.update_session(app, sid, json!({ "summary": summary }))
+    async fn set_summary(&self, sid: &str, summary: &str) -> Result<()> {
+        self.api
+            .update_session(sid, json!({ "summary": summary }))
             .await
     }
 }
