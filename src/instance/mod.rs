@@ -5,6 +5,7 @@
 
 mod agent;
 mod bins;
+pub mod mcp;
 mod tmp;
 
 pub use tmp::TmpRoot;
@@ -12,15 +13,15 @@ pub use tmp::TmpRoot;
 use crate::{
     agent::limit,
     config::{Config, Live, ModelDefaults},
-    github::UserToken,
     repos::Repo,
-    review::warn_without_gerrit,
     shared::Runner,
     store::Store,
 };
 use std::{
     collections::HashMap,
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -29,6 +30,11 @@ use std::{
 
 /// Called with the repository list each time a reload changes it.
 pub type OnRepos = Box<dyn Fn(&[Repo]) + Send + Sync>;
+
+/// The variables each turn's agent gets fresh at its launch, in place of those `AGENT_ENV`
+/// forwarded: the GitHub App user token as `GH_TOKEN`, refreshed when it is close to expiring.
+pub type TurnEnv =
+    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<(String, String)>> + Send>> + Send + Sync>;
 
 pub struct Instance {
     /// Settings read at startup.
@@ -41,11 +47,11 @@ pub struct Instance {
     pub tmp: TmpRoot,
     /// What `sandbox` runs start their containers through, and whether mothership started it.
     pub container_runtime: Arc<crate::host::Runtime>,
-    /// The GitHub App user token agents get as `GH_TOKEN`, when `GITHUB_APP_CLIENT_ID` is set.
-    pub github_user: Option<Arc<UserToken>>,
+    /// What each turn's agent gets fresh at its launch, which the composition root decides.
+    turn_env: TurnEnv,
     /// The reply wrappers' directories: first on agents' `PATH`, and readable to them.
     bin_dirs: Vec<PathBuf>,
-    /// What else follows a changed repository list: GitHub origins and Gerrit projects.
+    /// What else follows a changed repository list, which the composition root decides.
     on_repos: OnRepos,
     /// Sessions on the same issue share a worktree; one agent at a time per workspace.
     workspace_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
@@ -63,7 +69,7 @@ impl Instance {
         live: Arc<Live>,
         store: Arc<Store>,
         tmp: TmpRoot,
-        github_user: Option<Arc<UserToken>>,
+        turn_env: TurnEnv,
         bin_dirs: Vec<PathBuf>,
         on_repos: OnRepos,
     ) -> Self {
@@ -78,7 +84,7 @@ impl Instance {
             live,
             store,
             tmp,
-            github_user,
+            turn_env,
             bin_dirs,
             on_repos,
             workspace_locks: Mutex::default(),
@@ -89,22 +95,26 @@ impl Instance {
         instance
     }
 
+    /// Puts the variables [`TurnEnv`] gives this turn in `env`, in place of those `AGENT_ENV`
+    /// forwarded.
+    pub async fn set_turn_env(&self, env: &mut Vec<(String, String)>) {
+        replace_env(env, (self.turn_env)().await);
+    }
+
     /// The repositories in effect now; hold on to the list for a consistent view.
     pub fn repos(&self) -> Arc<Vec<Repo>> {
         self.live.repos()
     }
 
     /// Picks up changes to `repos.json` and `.env` before an event is routed, so the next turn
-    /// sees them. GitHub origins and Gerrit projects follow a changed repository list. The CLIs
+    /// sees them. A changed repository list goes to `on_repos`. The CLIs
     /// are looked for again too, since one can go missing without a settings change.
     pub fn refresh(&self) {
         let repos = self.live.refresh();
         self.check_bins();
-        let Some(repos) = repos else {
-            return;
-        };
-        warn_without_gerrit(&repos, self.cfg.review, self.cfg.gerrit.is_some());
-        (self.on_repos)(&repos);
+        if let Some(repos) = repos {
+            (self.on_repos)(&repos);
+        }
     }
 
     /// The runner of a turn no narrower scope decides: the instance's as the last [`Self::refresh`]
@@ -153,5 +163,33 @@ impl Instance {
 
     pub fn set_draining(&self, on: bool) {
         self.draining.store(on, Ordering::Relaxed);
+    }
+}
+
+fn replace_env(env: &mut Vec<(String, String)>, vars: Vec<(String, String)>) {
+    for (key, value) in vars {
+        env.retain(|(k, _)| *k != key);
+        env.push((key, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_the_forwarded_variable() {
+        let mut env = vec![
+            ("GH_TOKEN".into(), "pat".into()),
+            ("PATH".into(), "/bin".into()),
+        ];
+        replace_env(&mut env, vec![("GH_TOKEN".into(), "ghu".into())]);
+        assert_eq!(
+            env,
+            [
+                ("PATH".into(), "/bin".into()),
+                ("GH_TOKEN".into(), "ghu".into())
+            ]
+        );
     }
 }

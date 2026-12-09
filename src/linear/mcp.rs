@@ -1,8 +1,8 @@
 //! The Linear MCP server agents get: mothership itself, proxying Linear's hosted MCP with the
-//! token current at each request, so a turn outlives a token refresh.
+//! token current at each request, so a turn outlives a token refresh. Agents get its config
+//! from `instance::mcp`.
 
 use super::Api;
-use crate::config::Config;
 use anyhow::{Context, Result};
 use axum::{
     body::{Body, Bytes},
@@ -10,14 +10,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
 };
-use serde_json::json;
-use std::{
-    net::SocketAddr,
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-};
-
-pub const PATH: &str = "/linear/mcp";
+use std::sync::Arc;
 
 /// Request headers MCP's streamable HTTP transport needs upstream; the rest stay local.
 const FORWARDED: [&str; 5] = [
@@ -30,33 +23,6 @@ const FORWARDED: [&str; 5] = [
 /// Response headers the agent's MCP client reads.
 const RETURNED: [&str; 2] = ["content-type", "mcp-session-id"];
 
-/// What agents present to the proxy, which can be reached wherever the webhooks can. New on
-/// each start, since a restart waits for running turns first.
-static SECRET: LazyLock<String> = LazyLock::new(|| crate::store::random_hex(32));
-
-/// The MCP config pointing the agent at the proxy.
-pub fn config(cfg: &Config, key: &str) -> Result<PathBuf> {
-    let config = json!({ "mcpServers": { "linear": {
-        "type": "http",
-        "url": format!("http://{}{PATH}", local_addr(&cfg.bind)),
-        "headers": { "Authorization": format!("Bearer {}", *SECRET) },
-    }}});
-    let dir = cfg.home.join("mcp");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.json", crate::store::file_name(key)));
-    crate::store::write_private(&path, &serde_json::to_vec(&config)?)?;
-    Ok(path)
-}
-
-/// Where a local client reaches `bind`: a wildcard address is reached through loopback.
-fn local_addr(bind: &str) -> String {
-    match bind.parse::<SocketAddr>() {
-        Ok(SocketAddr::V4(a)) if a.ip().is_unspecified() => format!("127.0.0.1:{}", a.port()),
-        Ok(SocketAddr::V6(a)) if a.ip().is_unspecified() => format!("[::1]:{}", a.port()),
-        _ => bind.to_string(),
-    }
-}
-
 pub async fn proxy(
     State(api): State<Arc<Api>>,
     method: Method,
@@ -68,7 +34,10 @@ pub async fn proxy(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !crate::signature::constant_time_eq(given.as_bytes(), SECRET.as_bytes()) {
+    if !crate::signature::constant_time_eq(
+        given.as_bytes(),
+        crate::instance::mcp::secret().as_bytes(),
+    ) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match forward(&api, &method, &headers, &body).await {
@@ -130,18 +99,4 @@ fn relay(upstream: reqwest::Response) -> Response {
         r.chunk().await.transpose().map(|chunk| (chunk, r))
     });
     (status, headers, Body::from_stream(chunks)).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::local_addr;
-
-    #[test]
-    fn local_addr_reaches_wildcards_through_loopback() {
-        assert_eq!(local_addr("0.0.0.0:3456"), "127.0.0.1:3456");
-        assert_eq!(local_addr("[::]:3456"), "[::1]:3456");
-        assert_eq!(local_addr("127.0.0.1:3456"), "127.0.0.1:3456");
-        assert_eq!(local_addr("10.0.0.2:80"), "10.0.0.2:80");
-        assert_eq!(local_addr("localhost:3456"), "localhost:3456");
-    }
 }

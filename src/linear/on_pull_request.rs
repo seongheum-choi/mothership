@@ -3,37 +3,49 @@
 //! that record. One that cannot be, or whose pull request a session already owns, is answered
 //! with the reason.
 
-use super::{
-    Linear, ReviewSessions, create::pull_request_rec, start::start_turn, webhook::unhandled,
-};
+use super::{Linear, create::pull_request_rec, start::start_turn, webhook::unhandled};
 use crate::{
-    github::GitHub,
     session::Registry,
     sessions::{self, Found},
+    shared::PullRequestRef,
     store::Store,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
+
+/// What a session opened on a pull request works on.
+pub struct PullRequestSession {
+    /// The issue as [`super::ReviewSessions::issue_by_key`] returns it.
+    pub issue: Value,
+    /// Repository name in `repos.json`.
+    pub repo: String,
+    /// The pull request's head branch, which the session's worktree checks out.
+    pub branch: String,
+    pub pull_request: PullRequestRef,
+    /// The repositories whose origin the pull request is in, where a session may already own it.
+    pub names: Vec<String>,
+}
+
+/// GitHub's answer to what a session Linear opened on a pull request works on, from the
+/// session's prompt context, or why it cannot be worked on, as the answer for the requester.
+/// The composition root supplies it when GitHub is on.
+pub type FindPullRequest = Box<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<PullRequestSession, String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Starts the session `sid` that Linear's `created` event `p` opened on a pull request, in a
 /// worktree on its head branch. The issue's state is left alone: the work is the pull request's.
 pub(super) async fn open(
     linear: &Arc<Registry<Linear>>,
-    github: Option<&GitHub>,
+    find: Option<&FindPullRequest>,
     sid: &str,
     p: &Value,
 ) {
     let context = p["promptContext"].as_str().unwrap_or_default();
-    let found = match github {
-        Some(github) => {
-            github
-                .review_session(
-                    &ReviewSessions::new(linear),
-                    &linear.instance().store,
-                    context,
-                )
-                .await
-        }
+    let found = match find {
+        Some(find) => find(context.to_string()).await,
         None => Err(
             "This session has no Linear issue, and without GitHub set up here I cannot find the \
              one its pull request belongs to, so I did not start."

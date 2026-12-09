@@ -105,7 +105,7 @@ async fn handle(hook: Arc<Hook>, p: Value) {
         }
         // Even when recorded already: the issue's state is not this session's to move.
         Some("created") if issueless => {
-            on_pull_request::open(linear, hook.github.as_deref(), sid, &p).await;
+            on_pull_request::open(linear, hook.find_pull_request.as_ref(), sid, &p).await;
             return;
         }
         Some("created") => {

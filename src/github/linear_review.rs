@@ -7,21 +7,12 @@ use super::{
     feedback::Head,
     open::{find_issue, repo_for},
 };
-use crate::{linear::ReviewSessions, shared::PullRequestRef, store::Store};
+use crate::{
+    linear::{PullRequestSession, ReviewSessions},
+    shared::PullRequestRef,
+    store::Store,
+};
 use serde_json::Value;
-
-/// What a session opened on a pull request works on.
-pub struct ReviewSession {
-    /// The issue as [`crate::linear::Linear::issue_by_key`] returns it.
-    pub issue: Value,
-    /// Repository name in `repos.json`.
-    pub repo: String,
-    /// The pull request's head branch, which the session's worktree checks out.
-    pub branch: String,
-    pub pull_request: PullRequestRef,
-    /// The repositories whose origin the pull request is in, where a session may already own it.
-    pub names: Vec<String>,
-}
 
 impl GitHub {
     /// The pull request Linear's `context` names and the issue it belongs to, or why the
@@ -32,7 +23,7 @@ impl GitHub {
         sessions: &ReviewSessions,
         store: &Store,
         context: &str,
-    ) -> Result<ReviewSession, String> {
+    ) -> Result<PullRequestSession, String> {
         let pr = pull_request_in(context).ok_or(
             "This session has no Linear issue, and I couldn't find a GitHub pull request in its \
              context, so I did not start.",
@@ -69,7 +60,7 @@ impl GitHub {
             ));
         };
         let repo = repo_for(store, issue["id"].as_str().unwrap_or_default(), &names);
-        Ok(ReviewSession {
+        Ok(PullRequestSession {
             issue,
             repo,
             branch: head.branch,
