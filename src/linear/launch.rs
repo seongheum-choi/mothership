@@ -2,28 +2,22 @@
 //! system prompt that names them.
 
 use super::Linear;
-use crate::{
-    agent::Launch,
-    app::{App, Place},
-    modes,
-    session::choice,
-};
+use crate::{modes, session::Place};
 use anyhow::{Context, Result, bail};
-use std::sync::Arc;
 
 impl Linear {
-    /// The `Launch` of session `key`'s next turn: its repository and mode as settled, the
+    /// The `Place` of session `key`'s next turn: its repository and mode as settled, the
     /// issue's worktree (cut on the first turn) or the plain directory, and the system prompt
     /// naming them and how to deliver.
-    pub(super) async fn launch_turn(&self, app: &Arc<App>, key: &str) -> Result<Launch> {
-        let rec = app
-            .store
+    pub(super) async fn turn_place(&self, key: &str) -> Result<Place> {
+        let cfg = &*self.cfg;
+        let rec = (self.api.store)
             .read(|s| s.sessions.get(key).cloned())
             .context("unknown agent session")?;
         let repo = rec
             .repo
             .as_deref()
-            .and_then(|name| app.repo(name))
+            .and_then(|name| crate::repos::by_name(&self.live.repos(), name).cloned())
             .context("the session's repository is not configured")?;
         if rec.mode_pending {
             bail!("the session's mode is not settled yet");
@@ -34,12 +28,11 @@ impl Linear {
             .mode
             .as_deref()
             .map(|name| {
-                modes::load(&modes::dir(&app.cfg.home), name)
-                    .with_context(|| format!("mode `{name}`"))
+                modes::load(&modes::dir(&cfg.home), name).with_context(|| format!("mode `{name}`"))
             })
             .transpose()?;
         let (workspace, place) = if repo.git {
-            let (workspace, branch) = self.worktree(&app.cfg, key, &rec, &repo).await?;
+            let (workspace, branch) = self.worktree(cfg, key, &rec, &repo).await?;
             let place = format!("in a git worktree of `{}` on branch `{branch}`", repo.name);
             (workspace, place)
         } else {
@@ -61,16 +54,15 @@ impl Linear {
              with the Linear MCP; a delegated issue is moved for you. The worktree, ignored \
              files included, is deleted once the issue is closed, so never keep anything that \
              matters only in paths git ignores.\n\n",
-            app.cfg.agent_name, rec.identifier, rec.title, rec.url
+            cfg.agent_name, rec.identifier, rec.title, rec.url
         );
         let delivery = repo.instructions(
-            app.cfg
-                .extra_prompt
+            cfg.extra_prompt
                 .as_deref()
-                .unwrap_or(repo.review_backend(app.cfg.review).instructions()),
+                .unwrap_or(repo.review_backend(cfg.review).instructions()),
         );
         system_prompt.push_str(&work_instructions(mode.as_ref(), &delivery));
-        if app.cfg.agent.host_sandbox.is_some() {
+        if cfg.agent.host_sandbox.is_some() {
             system_prompt.extend(crate::host::commands_prompt(
                 &repo.commands,
                 &repo.command_whens,
@@ -86,13 +78,13 @@ impl Linear {
         }
 
         let mut readable = vec![repo.path.clone()];
-        readable.extend(app.bin_dirs());
-        let place = Place {
+        readable.extend(self.bin_dirs.iter().cloned());
+        Ok(Place {
             surface: "linear",
             cwd: workspace,
             system_prompt,
             readable,
-            deny: mode.as_ref().map_or(&[], |m| &m.deny),
+            deny: mode.as_ref().map_or_else(Vec::new, |m| m.deny.clone()),
             mcp_configs: repo.mcp_configs.clone(),
             commands: repo.commands.clone(),
             sandbox_image: repo.sandbox_image.clone(),
@@ -105,12 +97,10 @@ impl Linear {
                 .as_ref()
                 .and_then(|m| m.permission_mode.clone())
                 .unwrap_or_else(|| "bypassPermissions".into()),
-            scopes: choice::Scopes {
-                mode: mode.as_ref().map(|m| (m.name.as_str(), &m.models)),
-                repo: Some((repo.name.as_str(), &repo.models)),
-            },
-        };
-        app.launch(key, &rec, place)
+            mode: mode.as_ref().map(|m| (m.name.clone(), m.models.clone())),
+            repo: Some((repo.name.clone(), repo.models.clone())),
+            rec,
+        })
     }
 }
 

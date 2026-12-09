@@ -35,7 +35,7 @@ pub(super) async fn worker<S: Surface>(
                 Msg::Prompt { text, ticket } => queued.push((text, ticket)),
                 Msg::Stop(note) => {
                     reg.surface
-                        .finish(&app, &key, Vec::new(), Outcome::Stopped(note))
+                        .finish(&key, Vec::new(), Outcome::Stopped(note))
                         .await;
                     continue;
                 }
@@ -82,14 +82,14 @@ impl<S: Surface> Turn<'_, S> {
     ) -> Result<()> {
         let (app, surface, key) = (self.app, &self.reg.surface, self.key);
         self.reg.started(key);
-        surface.update(app, key, Update::Working).await;
-        let mut launch = surface.launch(app, key).await?;
+        surface.update(key, Update::Working).await;
+        let mut launch = self.launch().await?;
         let _workspace = match app.lock_workspace(&launch.cwd).await {
             guard if launch.cwd.exists() => guard,
             guard => {
                 // A closed issue's cleanup removed the worktree while this turn waited for it.
                 drop(guard);
-                launch = surface.launch(app, key).await?;
+                launch = self.launch().await?;
                 app.lock_workspace(&launch.cwd).await
             }
         };
@@ -100,7 +100,7 @@ impl<S: Surface> Turn<'_, S> {
         self.reg.note(key, |a| a.workspace = workspace);
         self.log_start(&launch);
         if let Some(text) = launch.note.take() {
-            surface.update(app, key, Update::thought(text)).await;
+            surface.update(key, Update::thought(text)).await;
         }
         if let Some(user) = &app.github_user
             && let Some(token) = crate::github::user_token::for_turn(user).await
@@ -117,6 +117,12 @@ impl<S: Surface> Turn<'_, S> {
         // Before the workspace lock goes: a run still going would overlap the next turn.
         host.stop().await;
         driven
+    }
+
+    /// The surface's place for the next turn, with what every agent gets.
+    async fn launch(&self) -> Result<Launch> {
+        let place = self.reg.surface.place(self.key).await?;
+        self.app.launch(self.key, place)
     }
 
     /// Runs `launch`, and once more on Codex with every prompt it was given when Claude Code
@@ -139,7 +145,7 @@ impl<S: Surface> Turn<'_, S> {
         if let (Ended::Limited { resets_at }, Some(mut launch)) = (ended, retry) {
             let text = limit::switched(resets_at);
             tracing::warn!("[{key}] {text}");
-            surface.update(app, key, Update::thought(text)).await;
+            surface.update(key, Update::thought(text)).await;
             launch.runner = Runner::Codex;
             launch.resume = app.store.read(|s| {
                 let rec = s.sessions.get(key);

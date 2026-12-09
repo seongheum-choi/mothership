@@ -6,11 +6,12 @@ mod background;
 pub mod choice;
 mod log;
 pub mod orphans;
+mod place;
 mod process;
 mod relay;
 mod turn;
 
-use crate::{agent::Launch, app::App};
+use crate::app::App;
 use anyhow::Result;
 use serde_json::Value;
 use std::{
@@ -22,6 +23,7 @@ use tokio::sync::mpsc;
 use turn::worker;
 
 pub use background::Wait;
+pub use place::Place;
 
 /// Where requests come from and where progress and results go.
 pub trait Surface: Send + Sync + Sized + 'static {
@@ -29,16 +31,15 @@ pub trait Surface: Send + Sync + Sized + 'static {
     /// (for example a chat message id to mark as handled).
     type Ticket: Send + 'static;
 
-    /// Prepares the workspace and launch settings for the next turn of `key`.
-    fn launch(&self, app: &Arc<App>, key: &str) -> impl Future<Output = Result<Launch>> + Send;
+    /// Prepares the workspace of `key`'s next turn and decides what in it is the surface's own.
+    fn place(&self, key: &str) -> impl Future<Output = Result<Place>> + Send;
 
     /// Progress while a turn runs. Surfaces ignore what they cannot show.
-    fn update(&self, app: &Arc<App>, key: &str, update: Update) -> impl Future<Output = ()> + Send;
+    fn update(&self, key: &str, update: Update) -> impl Future<Output = ()> + Send;
 
     /// How a turn ended, with the tickets of the prompts it answered.
     fn finish(
         &self,
-        app: &Arc<App>,
         key: &str,
         tickets: Vec<Self::Ticket>,
         outcome: Outcome,
@@ -46,7 +47,7 @@ pub trait Surface: Send + Sync + Sized + 'static {
 
     /// Keeps `text` to run once the instance has restarted, while it drains. A surface that
     /// cannot keep prompts returns false, and its turn runs anyway.
-    fn hold(&self, _app: &Arc<App>, _key: &str, _text: &str) -> bool {
+    fn hold(&self, _key: &str, _text: &str) -> bool {
         false
     }
 }
@@ -184,13 +185,13 @@ impl<S: Surface> Registry<S> {
     /// and says so on the conversation. False when it does not drain or the surface cannot keep
     /// prompts.
     fn held(self: &Arc<Self>, app: &Arc<App>, key: &str, text: &str) -> bool {
-        if !app.draining() || !self.surface.hold(app, key, text) {
+        if !app.draining() || !self.surface.hold(key, text) {
             return false;
         }
         tracing::info!("[{key}] held for the restart");
-        let (reg, app, key) = (self.clone(), app.clone(), key.to_string());
+        let (reg, key) = (self.clone(), key.to_string());
         tokio::spawn(async move {
-            reg.surface.update(&app, &key, Update::thought(HELD)).await;
+            reg.surface.update(&key, Update::thought(HELD)).await;
         });
         true
     }

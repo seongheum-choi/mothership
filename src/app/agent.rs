@@ -5,42 +5,14 @@
 use super::App;
 use crate::{
     agent::Launch,
+    gerrit::Gerrit,
+    github::GitHub,
     sandbox,
-    session::choice::{self, Scopes},
-    store::SessionRec,
+    session::{Place, choice},
 };
 use anyhow::Result;
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
-
-/// What a surface decides about its session's next turn; [`App::launch`] adds what every agent
-/// gets.
-pub struct Place<'a> {
-    /// `MOTHERSHIP_SURFACE`: `linear` or `zulip`.
-    pub surface: &'a str,
-    pub cwd: PathBuf,
-    pub system_prompt: String,
-    /// What the agent may read besides its workspace and the plugin directories.
-    pub readable: Vec<PathBuf>,
-    /// Permission deny rules beside the sandbox's own.
-    pub deny: &'a [String],
-    /// MCP configs after the Linear one and `MCP_CONFIGS`.
-    pub mcp_configs: Vec<PathBuf>,
-    /// The repository's commands the session may ask mothership to run.
-    pub commands: BTreeMap<String, String>,
-    /// The repository's `sandbox_image`, for its `sandbox` runs.
-    pub sandbox_image: Option<String>,
-    /// The repository's `sandbox_limits`, or why its `sandbox` runs are refused.
-    pub sandbox_limits: Result<crate::shared::limits::Limits, String>,
-    /// The repository the workspace is a worktree of, for its `git` runs.
-    pub git: Option<crate::shared::GitRepo>,
-    pub permission_mode: String,
-    /// The mode and repository a runner or model may come from.
-    pub scopes: Scopes<'a>,
-}
+use std::path::{Path, PathBuf};
 
 /// An agent's `--settings`, and the same rules for what mothership runs on its behalf.
 #[derive(Clone)]
@@ -50,18 +22,18 @@ pub struct Settings {
 }
 
 impl App {
-    /// The turn session `key` (recorded as `rec`) runs next from `place`.
-    pub fn launch(&self, key: &str, rec: &SessionRec, place: Place<'_>) -> Result<Launch> {
+    /// The turn session `key` runs next from `place`.
+    pub fn launch(&self, key: &str, place: Place) -> Result<Launch> {
         // First: it records what the turn launched, which `settle` needs even when a later step
         // fails the turn.
-        let chosen = choice::for_turn(self, key, rec, &place.scopes);
+        let chosen = choice::for_turn(self, key, &place.rec, &place.scopes());
         let plugin_dirs = self.cfg.plugin_dirs();
         let mut readable = place.readable;
         readable.extend(plugin_dirs.iter().cloned());
         let mut mcp_configs = vec![crate::linear::mcp_config(&self.cfg, key)?];
         mcp_configs.extend(self.cfg.mcp_configs.iter().cloned());
         mcp_configs.extend(place.mcp_configs);
-        let settings = self.agent_settings(key, &place.cwd, &readable, place.deny);
+        let settings = self.agent_settings(key, &place.cwd, &readable, &place.deny);
         Ok(Launch {
             runner: chosen.runner,
             pinned: chosen.pinned,
@@ -73,7 +45,7 @@ impl App {
             git: place.git,
             cwd: place.cwd,
             system_prompt: place.system_prompt,
-            resume: rec.resume(chosen.runner),
+            resume: place.rec.resume(chosen.runner),
             permission_mode: place.permission_mode,
             models: chosen.models,
             note: chosen.note,
@@ -108,9 +80,7 @@ impl App {
 
     /// The directories of mothership's reply wrappers, which agents must be able to read.
     pub fn bin_dirs(&self) -> Vec<PathBuf> {
-        let github = self.github.as_ref().map(|g| g.bin_dir.clone());
-        let gerrit = self.gerrit.as_ref().map(|g| g.bin_dir.clone());
-        github.into_iter().chain(gerrit).collect()
+        bin_dirs(self.github.as_deref(), self.gerrit.as_deref())
     }
 
     /// The `--settings` for session `key`'s agent working in `workspace`: see
@@ -150,4 +120,11 @@ impl App {
             host: settings(&host_readable),
         }
     }
+}
+
+/// The directories of the reply wrappers of GitHub feedback and Gerrit, those that are on.
+pub(super) fn bin_dirs(github: Option<&GitHub>, gerrit: Option<&Gerrit>) -> Vec<PathBuf> {
+    let github = github.map(|g| g.bin_dir.clone());
+    let gerrit = gerrit.map(|g| g.bin_dir.clone());
+    github.into_iter().chain(gerrit).collect()
 }

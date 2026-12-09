@@ -7,7 +7,6 @@ mod router;
 mod status;
 mod tmp;
 
-pub use agent::Place;
 pub use tmp::TmpRoot;
 
 use crate::{
@@ -35,8 +34,8 @@ use std::{
 };
 
 pub struct App {
-    /// Settings read at startup.
-    pub cfg: Config,
+    /// Settings read at startup; the surfaces share them.
+    pub cfg: Arc<Config>,
     /// The repository list and model defaults, reloaded when their files change.
     live: Arc<Live>,
     pub http: reqwest::Client,
@@ -62,6 +61,7 @@ pub struct App {
 
 impl App {
     pub fn new(cfg: Config) -> Result<Arc<Self>> {
+        let cfg = Arc::new(cfg);
         std::fs::create_dir_all(&cfg.home)
             .with_context(|| format!("creating {}", cfg.home.display()))?;
         // mothership's own user, who made or owns its home; `std` has no `getuid`.
@@ -100,13 +100,18 @@ impl App {
             http.clone(),
             Arc::clone(&store),
         );
-        let linear = Arc::new(Registry::new(Linear::new(api)));
+        let bin_dirs = agent::bin_dirs(github.as_deref(), gerrit.as_deref());
+        let linear = Linear::new(api, Arc::clone(&cfg), Arc::clone(&live), bin_dirs);
+        let linear = Arc::new(Registry::new(linear));
+        let zulip = (cfg.zulip.clone()).map(|z| {
+            let (cfg, live, store) = (Arc::clone(&cfg), Arc::clone(&live), Arc::clone(&store));
+            Arc::new(Registry::new(Zulip::new(z, http.clone(), cfg, live, store)))
+        });
         let github_user = (cfg.github_app.clone())
             .map(|c| Arc::new(UserToken::new(c, http.clone(), Arc::clone(&store))));
         let app = Arc::new(Self {
             live,
-            zulip: (cfg.zulip.clone())
-                .map(|z| Arc::new(Registry::new(Zulip::new(z, http.clone())))),
+            zulip,
             http,
             store,
             linear,
@@ -132,10 +137,6 @@ impl App {
     /// The repositories in effect now; hold on to the list for a consistent view.
     pub fn repos(&self) -> Arc<Vec<Repo>> {
         self.live.repos()
-    }
-
-    pub fn repo(&self, name: &str) -> Option<Repo> {
-        crate::repos::by_name(&self.repos(), name).cloned()
     }
 
     /// Picks up changes to `repos.json` and `.env` before an event is routed, so the next turn

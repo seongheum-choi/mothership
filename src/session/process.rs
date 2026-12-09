@@ -98,7 +98,7 @@ impl<S: Surface> Turn<'_, S> {
                             }
                             Event::Result { text, is_error } => {
                                 for update in relay.flush_except(&text) {
-                                    surface.update(app, key, update).await;
+                                    surface.update(key, update).await;
                                 }
                                 self.answered(&mut agent, &mut background).await;
                                 let outcome = outcome(text, is_error, pinned && limited.is_some());
@@ -107,7 +107,7 @@ impl<S: Surface> Turn<'_, S> {
                             Event::Usage(usage) => tracing::info!("[{key}] {runner} usage: {usage}"),
                             event => {
                                 for update in relay.on(event) {
-                                    surface.update(app, key, update).await;
+                                    surface.update(key, update).await;
                                 }
                             }
                         }
@@ -145,7 +145,7 @@ impl<S: Surface> Turn<'_, S> {
     async fn relay_progress(&self, progress: &mut ProgressTail) {
         for line in progress.read_new() {
             let update = Update::Progress(line);
-            self.reg.surface.update(self.app, self.key, update).await;
+            self.reg.surface.update(self.key, update).await;
         }
     }
 
@@ -159,14 +159,14 @@ impl<S: Surface> Turn<'_, S> {
         tickets: &mut Vec<S::Ticket>,
         queued: &mut Vec<(String, S::Ticket)>,
     ) -> Result<bool> {
-        let (app, surface, key) = (self.app, &self.reg.surface, self.key);
+        let (surface, key) = (&self.reg.surface, self.key);
         match msg {
             Msg::Prompt { text, ticket } if agent.accepts_input() => {
                 agent.send(&text).await?;
                 prompt.push_str("\n\n");
                 prompt.push_str(&text);
                 tickets.push(ticket);
-                surface.update(app, key, Update::Noted).await;
+                surface.update(key, Update::Noted).await;
             }
             Msg::Prompt { text, ticket } => queued.push((text, ticket)),
             Msg::Stop(note) => {
