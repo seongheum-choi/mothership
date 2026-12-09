@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 /// Linear's API as this instance's app: its settings, the stored token and the one workspace
 /// it serves.
 pub struct Api {
-    pub cfg: LinearConfig,
+    /// Read at startup only: no `LINEAR_*` key is in the reload's `HOT_KEYS`, so a changed
+    /// `.env` never reaches the webhook, trust and MCP paths that read this.
+    pub(super) cfg: LinearConfig,
     /// `<BASE_URL>/callback`, where Linear sends the installer back with a code.
     pub(super) redirect_uri: String,
     pub(super) http: reqwest::Client,
@@ -83,6 +85,11 @@ impl Api {
             workspace: Mutex::default(),
             oauth_state: Mutex::default(),
         }
+    }
+
+    /// `LINEAR_WORKSPACE`: the workspace this instance must serve, when it is set.
+    pub fn required_workspace(&self) -> Option<&str> {
+        self.cfg.workspace.as_deref()
     }
 
     /// The workspace `token` belongs to, without refreshing it.
