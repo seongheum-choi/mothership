@@ -7,7 +7,7 @@ use std::time::Duration;
 
 impl<S: Surface> Turn<'_, S> {
     pub(super) fn log_start(&self, launch: &Launch) {
-        let label = self.app.store.read(|s| {
+        let label = self.instance.store.read(|s| {
             let rec = s.sessions.get(self.key)?;
             let label = if rec.identifier.is_empty() {
                 &rec.title

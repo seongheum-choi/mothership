@@ -93,7 +93,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
     let workspaces = app
         .store
         .read(|s| removable_workspaces(&s.sessions, issue_id));
-    let (repos, env) = (app.repos(), app.agent_env("linear"));
+    let (repos, env) = (app.instance.repos(), app.instance.agent_env("linear"));
     for (workspace, (sid, recorded)) in workspaces {
         let main_clone = match recorded {
             Some(_) => None,
@@ -114,7 +114,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
         };
         // Waits for a stopped turn to release the worktree. A prompt may have reopened the
         // issue, or another issue's session taken the worktree, in the meantime.
-        let _guard = app.lock_workspace(&workspace).await;
+        let _guard = app.instance.lock_workspace(&workspace).await;
         if !app
             .store
             .read(|s| removable_workspaces(&s.sessions, issue_id).contains_key(&workspace))
@@ -165,7 +165,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
             .map(|(k, _)| k.clone())
             .collect()
     });
-    crate::session::orphans::kill_left(app, closed.iter().map(String::as_str));
+    crate::session::orphans::kill_left(&app.cfg, closed.iter().map(String::as_str));
 }
 
 /// The closed issue's workspaces that may go, each with the session that recorded it first

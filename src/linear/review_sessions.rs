@@ -23,7 +23,7 @@ impl ReviewSessions {
     pub fn prompt(&self, sid: &str, text: String) {
         let app = &self.0;
         sessions::mark_prompted(&app.store, sid);
-        app.linear.submit(app, sid, text, ());
+        app.linear.submit(sid, text, ());
     }
 
     /// Stops `sid`'s running turn, if it has one.

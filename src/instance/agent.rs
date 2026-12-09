@@ -2,11 +2,9 @@
 //! its environment, its settings, and its session's directories (its temporary one is
 //! `tmp.rs`'s).
 
-use super::App;
+use super::Instance;
 use crate::{
     agent::Launch,
-    gerrit::Gerrit,
-    github::GitHub,
     sandbox,
     session::{Place, choice},
 };
@@ -21,7 +19,7 @@ pub struct Settings {
     pub host: Value,
 }
 
-impl App {
+impl Instance {
     /// The turn session `key` runs next from `place`.
     pub fn launch(&self, key: &str, place: Place) -> Result<Launch> {
         // First: it records what the turn launched, which `settle` needs even when a later step
@@ -78,11 +76,6 @@ impl App {
         env
     }
 
-    /// The directories of mothership's reply wrappers, which agents must be able to read.
-    pub fn bin_dirs(&self) -> Vec<PathBuf> {
-        bin_dirs(self.github.as_deref(), self.gerrit.as_deref())
-    }
-
     /// The `--settings` for session `key`'s agent working in `workspace`: see
     /// [`sandbox::settings`]. `host` adds what a run mothership starts for the session needs:
     /// Codex's home and binary (see [`crate::host`]).
@@ -120,11 +113,4 @@ impl App {
             host: settings(&host_readable),
         }
     }
-}
-
-/// The directories of the reply wrappers of GitHub feedback and Gerrit, those that are on.
-pub(super) fn bin_dirs(github: Option<&GitHub>, gerrit: Option<&Gerrit>) -> Vec<PathBuf> {
-    let github = github.map(|g| g.bin_dir.clone());
-    let gerrit = gerrit.map(|g| g.bin_dir.clone());
-    github.into_iter().chain(gerrit).collect()
 }

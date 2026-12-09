@@ -11,7 +11,7 @@ mod process;
 mod relay;
 mod turn;
 
-use crate::app::App;
+use crate::instance::Instance;
 use anyhow::Result;
 use serde_json::Value;
 use std::{
@@ -114,14 +114,17 @@ pub enum Msg<T> {
 /// Running conversations of one surface.
 pub struct Registry<S: Surface> {
     pub surface: S,
+    /// What its turns get of the instance.
+    instance: Arc<Instance>,
     live: Mutex<HashMap<String, mpsc::UnboundedSender<Msg<S::Ticket>>>>,
     activity: Mutex<HashMap<String, Activity>>,
 }
 
 impl<S: Surface> Registry<S> {
-    pub fn new(surface: S) -> Self {
+    pub fn new(surface: S, instance: Arc<Instance>) -> Self {
         Self {
             surface,
+            instance,
             live: Mutex::default(),
             activity: Mutex::default(),
         }
@@ -137,7 +140,7 @@ impl<S: Surface> Registry<S> {
     }
 
     /// Hands `text` to the conversation's worker, starting one if it is idle.
-    pub fn submit(self: &Arc<Self>, app: &Arc<App>, key: &str, text: String, ticket: S::Ticket) {
+    pub fn submit(self: &Arc<Self>, key: &str, text: String, ticket: S::Ticket) {
         // Senders only send while holding `live`, and a worker only exits after finding its
         // queue empty under the same lock, so no prompt lands in a channel nobody reads.
         let mut live = self.live();
@@ -150,14 +153,14 @@ impl<S: Surface> Registry<S> {
             None => msg,
         };
         if let Msg::Prompt { text, .. } = &msg
-            && self.held(app, key, text)
+            && self.held(key, text)
         {
             return;
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let _ = tx.send(msg);
         live.insert(key.to_string(), tx);
-        tokio::spawn(worker(app.clone(), self.clone(), key.to_string(), rx));
+        tokio::spawn(worker(self.clone(), key.to_string(), rx));
     }
 
     /// Stops the running turn, reporting `Outcome::Stopped(note)`. Returns false when nothing
@@ -184,8 +187,8 @@ impl<S: Surface> Registry<S> {
     /// While the instance drains, keeps `text` for after the restart instead of starting a turn,
     /// and says so on the conversation. False when it does not drain or the surface cannot keep
     /// prompts.
-    fn held(self: &Arc<Self>, app: &Arc<App>, key: &str, text: &str) -> bool {
-        if !app.draining() || !self.surface.hold(key, text) {
+    fn held(self: &Arc<Self>, key: &str, text: &str) -> bool {
+        if !self.instance.draining() || !self.surface.hold(key, text) {
             return false;
         }
         tracing::info!("[{key}] held for the restart");

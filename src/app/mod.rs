@@ -1,62 +1,35 @@
-//! Shared state and the HTTP surface; what each agent process gets is in `agent.rs`, `/status`
-//! in `status.rs`.
+//! The composition root: the surfaces and review systems built on one [`Instance`], and the
+//! HTTP surface (`router.rs`, `/status` in `status.rs`).
 
-mod agent;
-mod bins;
 mod router;
 mod status;
-mod tmp;
-
-pub use tmp::TmpRoot;
 
 use crate::{
-    agent::limit,
-    config::{Config, Live, ModelDefaults},
+    config::{Config, Live},
     gerrit::Gerrit,
     github::{GitHub, UserToken},
+    instance::{Instance, TmpRoot},
     linear::Linear,
-    repos::Repo,
     review::warn_without_gerrit,
     session::Registry,
-    shared::Runner,
     store::Store,
     zulip::Zulip,
 };
 use anyhow::{Context, Result};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub struct App {
-    /// Settings read at startup; the surfaces share them.
+    /// Settings read at startup: the instance's own.
     pub cfg: Arc<Config>,
-    /// The repository list and model defaults, reloaded when their files change.
-    live: Arc<Live>,
     pub http: reqwest::Client,
-    /// Shared with the work it starts in the background (see [`crate::host::MiseInstall`]).
+    /// The instance's store.
     pub store: Arc<Store>,
+    /// What every turn gets, which each surface's [`Registry`] holds too.
+    pub instance: Arc<Instance>,
     pub linear: Arc<Registry<Linear>>,
     pub zulip: Option<Arc<Registry<Zulip>>>,
     pub github: Option<Arc<GitHub>>,
-    /// The GitHub App user token agents get as `GH_TOKEN`, when `GITHUB_APP_CLIENT_ID` is set.
-    pub github_user: Option<Arc<UserToken>>,
     pub gerrit: Option<Arc<Gerrit>>,
-    /// Where each session's `TMPDIR` is.
-    pub tmp: TmpRoot,
-    /// What `sandbox` runs start their containers through, and whether mothership started it.
-    pub container_runtime: Arc<crate::host::Runtime>,
-    /// Sessions on the same issue share a worktree; one agent at a time per workspace.
-    workspace_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
-    /// New turns wait for a restart instead of starting (SIGUSR1, until SIGUSR2).
-    draining: AtomicBool,
-    /// The settings whose CLI was missing at the last look, so each is logged once.
-    missing_bins: Mutex<Vec<&'static str>>,
 }
 
 impl App {
@@ -100,118 +73,36 @@ impl App {
             http.clone(),
             Arc::clone(&store),
         );
-        let bin_dirs = agent::bin_dirs(github.as_deref(), gerrit.as_deref());
-        let settings = crate::linear::Settings::of(&cfg, bin_dirs);
-        let linear = Linear::new(api, settings, Arc::clone(&live));
-        let linear = Arc::new(Registry::new(linear));
-        let zulip = (cfg.zulip.clone()).map(|z| {
-            let (live, store) = (Arc::clone(&live), Arc::clone(&store));
-            Arc::new(Registry::new(Zulip::new(
-                z,
-                http.clone(),
-                &cfg,
-                live,
-                store,
-            )))
-        });
+        let bin_dirs = bin_dirs(github.as_deref(), gerrit.as_deref());
         let github_user = (cfg.github_app.clone())
             .map(|c| Arc::new(UserToken::new(c, http.clone(), Arc::clone(&store))));
-        let app = Arc::new(Self {
-            live,
-            zulip,
+        let instance = Arc::new(Instance::new(
+            Arc::clone(&cfg),
+            Arc::clone(&live),
+            Arc::clone(&store),
+            tmp,
+            github_user,
+            bin_dirs.clone(),
+            on_repos(&cfg, github.clone(), gerrit.clone()),
+        ));
+        let settings = crate::linear::Settings::of(&cfg, bin_dirs);
+        let linear = Linear::new(api, settings, Arc::clone(&live));
+        let linear = Arc::new(Registry::new(linear, Arc::clone(&instance)));
+        let zulip = (cfg.zulip.clone()).map(|z| {
+            let (live, store) = (Arc::clone(&live), Arc::clone(&store));
+            let zulip = Zulip::new(z, http.clone(), &cfg, live, store);
+            Arc::new(Registry::new(zulip, Arc::clone(&instance)))
+        });
+        Ok(Arc::new(Self {
+            cfg,
             http,
             store,
+            instance,
             linear,
+            zulip,
             github,
-            github_user,
             gerrit,
-            tmp,
-            container_runtime: Arc::new(crate::host::Runtime::new(
-                cfg.agent.container_runtime.clone(),
-                cfg.agent.container_start.clone(),
-                cfg.agent.container_stop.clone(),
-                cfg.agent.container_idle,
-            )),
-            workspace_locks: Mutex::default(),
-            draining: AtomicBool::new(false),
-            missing_bins: Mutex::default(),
-            cfg,
-        });
-        app.check_bins();
-        Ok(app)
-    }
-
-    /// The repositories in effect now; hold on to the list for a consistent view.
-    pub fn repos(&self) -> Arc<Vec<Repo>> {
-        self.live.repos()
-    }
-
-    /// Picks up changes to `repos.json` and `.env` before an event is routed, so the next turn
-    /// sees them. GitHub origins and Gerrit projects follow a changed repository list. The CLIs
-    /// are looked for again too, since one can go missing without a settings change.
-    pub fn refresh(&self) {
-        let repos = self.live.refresh();
-        self.check_bins();
-        let Some(repos) = repos else {
-            return;
-        };
-        warn_without_gerrit(&repos, self.cfg.review, self.cfg.gerrit.is_some());
-        if let Some(github) = &self.github {
-            github.set_repos(&repos);
-        }
-        if let (Some(gerrit), Some(cfg)) = (&self.gerrit, &self.cfg.gerrit)
-            && cfg.webhook_token.is_some()
-        {
-            gerrit.set_repos(cfg, &repos);
-        }
-    }
-
-    /// The runner of a turn no narrower scope decides: the instance's as the last [`Self::refresh`]
-    /// read `.env`, or Codex while Claude Code's usage limit lasts.
-    pub fn runner(&self) -> Runner {
-        if self.claude_limited_until().is_some() {
-            Runner::Codex
-        } else {
-            self.models().runner
-        }
-    }
-
-    /// When Claude Code's usage limit resets, while it moves this instance's turns to Codex.
-    pub fn claude_limited_until(&self) -> Option<u64> {
-        self.claude_limit(self.models().runner)
-    }
-
-    /// When Claude Code's usage limit resets, while it moves a turn that `decided` would run
-    /// to Codex.
-    pub fn claude_limit(&self, decided: Runner) -> Option<u64> {
-        let resets_at = self.store.read(|s| s.claude_resets_at)?;
-        let applies = limit::applies(decided, resets_at, crate::store::now_secs());
-        (applies && self.codex_installed()).then_some(resets_at)
-    }
-
-    /// The instance's model defaults as of the last [`Self::refresh`]; every entry point that
-    /// cares refreshes once and then reads.
-    pub fn models(&self) -> ModelDefaults {
-        self.live.models()
-    }
-
-    pub async fn lock_workspace(&self, path: &Path) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = self
-            .workspace_locks
-            .lock()
-            .expect("workspace lock map poisoned")
-            .entry(path.to_path_buf())
-            .or_default()
-            .clone();
-        lock.lock_owned().await
-    }
-
-    pub fn draining(&self) -> bool {
-        self.draining.load(Ordering::Relaxed)
-    }
-
-    pub fn set_draining(&self, on: bool) {
-        self.draining.store(on, Ordering::Relaxed);
+        }))
     }
 
     fn busy(&self) -> bool {
@@ -238,4 +129,29 @@ impl App {
             tracing::warn!("grace period elapsed; exiting with sessions still stopping");
         }
     }
+}
+
+/// The directories of the reply wrappers of GitHub feedback and Gerrit, those that are on.
+fn bin_dirs(github: Option<&GitHub>, gerrit: Option<&Gerrit>) -> Vec<PathBuf> {
+    let github = github.map(|g| g.bin_dir.clone());
+    let gerrit = gerrit.map(|g| g.bin_dir.clone());
+    github.into_iter().chain(gerrit).collect()
+}
+
+/// GitHub origins and Gerrit projects, following each change to the repository list.
+fn on_repos(
+    cfg: &Config,
+    github: Option<Arc<GitHub>>,
+    gerrit: Option<Arc<Gerrit>>,
+) -> crate::instance::OnRepos {
+    // Only a Gerrit that hears reviews keeps projects.
+    let gerrit = gerrit.zip(cfg.gerrit.clone().filter(|c| c.webhook_token.is_some()));
+    Box::new(move |repos| {
+        if let Some(github) = &github {
+            github.set_repos(repos);
+        }
+        if let Some((gerrit, cfg)) = &gerrit {
+            gerrit.set_repos(cfg, repos);
+        }
+    })
 }
