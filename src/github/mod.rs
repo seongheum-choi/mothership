@@ -20,7 +20,13 @@ pub mod user_token;
 pub use device::start as start_login;
 pub use user_token::UserToken;
 
-use crate::{app::App, repos::Repo, review::intake::Budget};
+use crate::{
+    config::{GitHubConfig, Live},
+    linear::ReviewSessions,
+    repos::Repo,
+    review::intake::Budget,
+    store::Store,
+};
 use anyhow::{Context, Result, bail};
 use axum::{
     Router,
@@ -155,14 +161,27 @@ impl GitHub {
     }
 }
 
-pub fn routes() -> Router<Arc<App>> {
-    Router::new().route("/github-webhook", post(webhook))
+/// What a GitHub event reaches of the instance; the composition root (`app/`) builds it.
+pub struct Hook {
+    pub cfg: GitHubConfig,
+    pub github: Arc<GitHub>,
+    /// The repository list, for the session on a pull request's head branch.
+    pub live: Arc<Live>,
+    /// The sessions, for the one that owns a pull request.
+    pub store: Arc<Store>,
+    pub sessions: ReviewSessions,
+    /// Picks up changes to the repository list before an event is routed.
+    pub refresh: Box<dyn Fn() + Send + Sync>,
 }
 
-async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    let (Some(cfg), Some(github)) = (&app.cfg.github, &app.github) else {
-        return StatusCode::NOT_FOUND;
-    };
+pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
+    Router::new()
+        .route("/github-webhook", post(webhook))
+        .with_state(Arc::new(hook))
+}
+
+async fn webhook(State(hook): State<Arc<Hook>>, headers: HeaderMap, body: Bytes) -> StatusCode {
+    let (cfg, github) = (&hook.cfg, &hook.github);
     let header = |name: &str| {
         headers
             .get(name)
@@ -188,7 +207,7 @@ async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -
     let Some(feedback) = Feedback::parse(header("x-github-event"), &payload) else {
         return StatusCode::OK;
     };
-    app.refresh();
+    (hook.refresh)();
     if let Err(reason) = feedback.screen(!github.origins().names(&feedback.repo).is_empty(), cfg) {
         // Who and what kind only: the text is untrusted and may be long. Debug, since most
         // review traffic is not for the agent.
@@ -201,7 +220,7 @@ async fn webhook(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -
         return StatusCode::OK;
     }
     // GitHub gives up after 10 seconds; the lookup and the turn happen in the background.
-    tokio::spawn(route::handle(app.clone(), feedback));
+    tokio::spawn(route::handle(Arc::clone(&hook), feedback));
     StatusCode::OK
 }
 

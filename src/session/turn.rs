@@ -102,7 +102,9 @@ impl<S: Surface> Turn<'_, S> {
         if let Some(text) = launch.note.take() {
             surface.update(app, key, Update::thought(text)).await;
         }
-        if let Some(token) = crate::github::user_token::for_turn(app).await {
+        if let Some(user) = &app.github_user
+            && let Some(token) = crate::github::user_token::for_turn(user).await
+        {
             crate::github::user_token::set_gh_token(&mut launch.env, token);
         }
         let (mut progress, mut host) = prepare(app, key, &mut launch)?;

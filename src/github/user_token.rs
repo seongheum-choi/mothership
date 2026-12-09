@@ -3,9 +3,14 @@
 //! included). Refreshed before a turn when it is close to expiring; without one, agents keep
 //! the `GH_TOKEN` of `AGENT_ENV`.
 
-use crate::{app::App, config::GitHubAppConfig, shared::UserTokens, store::now_secs};
+use crate::{
+    config::GitHubAppConfig,
+    shared::UserTokens,
+    store::{Store, now_secs},
+};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, de::DeserializeOwned};
+use std::sync::Arc;
 
 const OAUTH_URL: &str = "https://github.com";
 
@@ -20,17 +25,22 @@ impl UserTokens {
     }
 }
 
-/// The app's client and the lock that keeps refreshes one at a time: GitHub rotates the refresh
-/// token, so two concurrent refreshes would leave one of them holding a dead token.
+/// The app's client, where its tokens are kept, and the lock that keeps refreshes one at a
+/// time: GitHub rotates the refresh token, so two concurrent refreshes would leave one of them
+/// holding a dead token.
 pub struct UserToken {
     pub(super) cfg: GitHubAppConfig,
+    http: reqwest::Client,
+    pub(super) store: Arc<Store>,
     lock: tokio::sync::Mutex<()>,
 }
 
 impl UserToken {
-    pub fn new(cfg: GitHubAppConfig) -> Self {
+    pub fn new(cfg: GitHubAppConfig, http: reqwest::Client, store: Arc<Store>) -> Self {
         Self {
             cfg,
+            http,
+            store,
             lock: tokio::sync::Mutex::default(),
         }
     }
@@ -76,18 +86,15 @@ impl Grant {
     }
 }
 
-pub(super) async fn grant(
-    app: &App,
-    cfg: &GitHubAppConfig,
-    form: &[(&str, &str)],
-) -> Result<Grant> {
+pub(super) async fn grant(user: &UserToken, form: &[(&str, &str)]) -> Result<Grant> {
+    let cfg = &user.cfg;
     let mut form = form.to_vec();
     form.push(("client_id", &cfg.client_id));
     if let Some(secret) = &cfg.client_secret {
         form.push(("client_secret", secret));
     }
     post_form(
-        app,
+        user,
         "login/oauth/access_token",
         &form,
         "GitHub token endpoint",
@@ -99,13 +106,13 @@ pub(super) async fn grant(
 /// Posts `form` to `path` on GitHub's OAuth host; `endpoint` and `answer` name the endpoint
 /// and its answer in errors.
 pub(super) async fn post_form<T: DeserializeOwned>(
-    app: &App,
+    user: &UserToken,
     path: &str,
     form: &[(&str, &str)],
     endpoint: &'static str,
     answer: &'static str,
 ) -> Result<T> {
-    let res = app
+    let res = user
         .http
         .post(format!("{OAUTH_URL}/{path}"))
         .header("Accept", "application/json")
@@ -122,24 +129,23 @@ pub(super) async fn post_form<T: DeserializeOwned>(
 
 /// The token for the next turn, refreshed first when it is close to expiring. `None` (no app,
 /// no login yet, or a failed refresh) leaves agents with `AGENT_ENV`'s `GH_TOKEN`.
-pub async fn for_turn(app: &App) -> Option<String> {
-    let user = app.github_user.as_ref()?;
+pub async fn for_turn(user: &UserToken) -> Option<String> {
     let _guard = user.lock.lock().await;
-    let tokens = app.store.read(|s| s.github_user.clone())?;
+    let tokens = user.store.read(|s| s.github_user.clone())?;
     if !tokens.needs_refresh(now_secs()) {
         return Some(tokens.access_token);
     }
-    match refresh(app, &user.cfg, &tokens.refresh_token).await {
+    match refresh(user, &tokens.refresh_token).await {
         Ok(Answer::Tokens(fresh)) => {
             let token = fresh.access_token.clone();
-            app.store.update(|s| s.github_user = Some(fresh));
+            user.store.update(|s| s.github_user = Some(fresh));
             tracing::info!("GitHub user token refreshed");
             Some(token)
         }
         Ok(Answer::Refused(error, _)) if error == "bad_refresh_token" => {
             // An expired or revoked refresh token never works again: drop the login so the
             // next start asks for a new one.
-            app.store.update(|s| s.github_user = None);
+            user.store.update(|s| s.github_user = None);
             tracing::error!(
                 "GitHub refused the refresh token; agents use AGENT_ENV's GH_TOKEN until a \
                  restart logs in again"
@@ -161,7 +167,7 @@ pub async fn for_turn(app: &App) -> Option<String> {
     }
 }
 
-async fn refresh(app: &App, cfg: &GitHubAppConfig, refresh_token: &str) -> Result<Answer> {
+async fn refresh(user: &UserToken, refresh_token: &str) -> Result<Answer> {
     if refresh_token.is_empty() {
         bail!("no refresh token stored");
     }
@@ -169,7 +175,7 @@ async fn refresh(app: &App, cfg: &GitHubAppConfig, refresh_token: &str) -> Resul
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
     ];
-    Ok(grant(app, cfg, &form).await?.answer(now_secs()))
+    Ok(grant(user, &form).await?.answer(now_secs()))
 }
 
 /// Puts `token` in `env` as `GH_TOKEN`, in place of the one `AGENT_ENV` forwarded.

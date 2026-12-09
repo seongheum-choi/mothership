@@ -2,13 +2,11 @@
 //! no session owns gets one of its own.
 
 use super::{
-    GitHub,
+    GitHub, Hook,
     feedback::{Feedback, Head},
     open,
 };
 use crate::{
-    app::App,
-    linear::ReviewSessions,
     review::intake,
     sessions::{self, Found},
 };
@@ -16,11 +14,8 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) async fn handle(app: Arc<App>, feedback: Feedback) {
-    let github = app
-        .github
-        .as_ref()
-        .expect("github handler runs only when enabled");
+pub(super) async fn handle(hook: Arc<Hook>, feedback: Feedback) {
+    let github = &hook.github;
     let head = match &feedback.head {
         Some(head) => head.clone(),
         None => match fetch_head(github, &feedback.repo, feedback.number).await {
@@ -47,7 +42,8 @@ pub(super) async fn handle(app: Arc<App>, feedback: Feedback) {
     let names = origins.names(&feedback.repo);
     let pr = feedback.pull_request();
     let found =
-        sessions::for_pull_request(&app.store, &app.repos(), &pr, &head.branch, &names).await;
+        sessions::for_pull_request(&hook.store, &hook.live.repos(), &pr, &head.branch, &names)
+            .await;
     let sid = match found {
         Some(Found::Open(sid)) => sid,
         Some(Found::Closed(sid)) => {
@@ -58,7 +54,7 @@ pub(super) async fn handle(app: Arc<App>, feedback: Feedback) {
             );
             return;
         }
-        None => return open::open(app.clone(), feedback, head, &names).await,
+        None => return open::open(&hook, feedback, head, &names).await,
     };
     let from = format!("@{}", feedback.author);
     let prompt = intake::Prompt {
@@ -67,8 +63,7 @@ pub(super) async fn handle(app: Arc<App>, feedback: Feedback) {
         ignored: "GitHub comments on this PR",
         text: feedback.prompt(),
     };
-    let sessions = ReviewSessions::new(&app);
-    if intake::submit(&sessions, &sid, &github.budget, prompt).await {
+    if intake::submit(&hook.sessions, &sid, &github.budget, prompt).await {
         tracing::info!(
             "[{sid}] github {} from @{} on {}",
             feedback.kind.label(),

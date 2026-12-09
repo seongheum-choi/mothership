@@ -12,8 +12,8 @@ impl App {
         if let Some(hook) = self.zulip_hook() {
             router = router.merge(crate::zulip::routes(hook));
         }
-        if self.github.is_some() {
-            router = router.merge(crate::github::routes());
+        if let Some(hook) = self.github_hook() {
+            router = router.merge(crate::github::routes(hook));
         }
         if let Some(hook) = self.gerrit_hook() {
             router = router.merge(crate::gerrit::routes(hook));
@@ -31,6 +31,20 @@ impl App {
             store: Arc::clone(&self.store),
             refresh: Box::new(move || refresh.refresh()),
             submit: Box::new(move |key, text, ticket| registry.submit(&app, key, text, ticket)),
+        })
+    }
+
+    /// What GitHub's routes get, when GitHub feedback is on. Copied once, like Gerrit's.
+    fn github_hook(self: &Arc<Self>) -> Option<crate::github::Hook> {
+        let (cfg, github) = (self.cfg.github.as_ref()?, self.github.as_ref()?);
+        let app = Arc::clone(self);
+        Some(crate::github::Hook {
+            cfg: cfg.clone(),
+            github: Arc::clone(github),
+            live: Arc::clone(&self.live),
+            store: Arc::clone(&self.store),
+            sessions: crate::linear::ReviewSessions::new(self),
+            refresh: Box::new(move || app.refresh()),
         })
     }
 

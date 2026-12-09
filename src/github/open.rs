@@ -3,27 +3,27 @@
 //! on that issue, or a reply on GitHub that there is none.
 
 use super::{
+    Hook,
     feedback::{Feedback, Head},
     reply::MARKER,
 };
-use crate::{app::App, linear::Opening};
+use crate::linear::Opening;
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::sync::Arc;
 
 /// How the reply that no Linear issue was found begins, and how mothership knows it again.
 const NO_ISSUE: &str = "I couldn't find the Linear issue for this pull request";
 
 /// Opens a session for the pull request, or answers that no Linear issue was found; `names` are
 /// the repositories whose origin the pull request is in.
-pub(super) async fn open(app: Arc<App>, feedback: Feedback, head: Head, names: &[&str]) {
+pub(super) async fn open(hook: &Hook, feedback: Feedback, head: Head, names: &[&str]) {
     let pr_url = &feedback.pr_url;
-    let Some(issue) = find_issue(&app, &feedback, &head).await else {
+    let Some(issue) = find_issue(hook, &feedback, &head).await else {
         tracing::info!(
             "github {pr_url} on {}: no Linear issue in its description or branch",
             head.branch
         );
-        match answered_no_issue(&app, &feedback).await {
+        match answered_no_issue(hook, &feedback).await {
             Ok(true) => {
                 tracing::info!("github {pr_url}: already answered that no issue was found");
                 return;
@@ -36,13 +36,13 @@ pub(super) async fn open(app: Arc<App>, feedback: Feedback, head: Head, names: &
              (`https://linear.app/<workspace>/issue/<KEY-123>`) or name the branch after it \
              (`<key-123>-…`), then mention me again."
         );
-        if let Err(e) = reply(&app, &feedback, &text).await {
+        if let Err(e) = reply(hook, &feedback, &text).await {
             tracing::warn!("github {pr_url}: replying that no issue was found failed: {e:#}");
         }
         return;
     };
     let identifier = issue["identifier"].as_str().unwrap_or_default();
-    let repo = repo_for(&app, issue["id"].as_str().unwrap_or_default(), names);
+    let repo = repo_for(hook, issue["id"].as_str().unwrap_or_default(), names);
     let opening = Opening {
         issue: &issue,
         repo,
@@ -57,12 +57,7 @@ pub(super) async fn open(app: Arc<App>, feedback: Feedback, head: Head, names: &
             feedback.prompt()
         ),
     };
-    match app
-        .linear
-        .surface
-        .open_for_pull_request(&app, opening)
-        .await
-    {
+    match hook.sessions.open_for_pull_request(opening).await {
         Ok(sid) => tracing::info!(
             "[{sid}] github {} from @{} on {pr_url}: opened a session on {identifier}",
             feedback.kind.label(),
@@ -75,9 +70,9 @@ pub(super) async fn open(app: Arc<App>, feedback: Feedback, head: Head, names: &
 }
 
 /// The first of the pull request's issue keys that Linear knows.
-async fn find_issue(app: &App, feedback: &Feedback, head: &Head) -> Option<Value> {
+async fn find_issue(hook: &Hook, feedback: &Feedback, head: &Head) -> Option<Value> {
     for key in issue_keys(&feedback.pr_body, &head.branch) {
-        match app.linear.surface.issue_by_key(app, &key).await {
+        match hook.sessions.issue_by_key(&key).await {
             Ok(Some(issue)) => return Some(issue),
             Ok(None) => {}
             Err(e) => tracing::info!("github {}: issue {key}: {e:#}", feedback.pr_url),
@@ -88,8 +83,8 @@ async fn find_issue(app: &App, feedback: &Feedback, head: &Head) -> Option<Value
 
 /// The repository the new session works in: the one another session of the issue works in,
 /// when it is among `names`, else the first of them.
-fn repo_for(app: &App, issue_id: &str, names: &[&str]) -> String {
-    let used = app.store.read(|s| {
+fn repo_for(hook: &Hook, issue_id: &str, names: &[&str]) -> String {
+    let used = hook.store.read(|s| {
         s.sessions
             .values()
             .filter(|r| r.issue_id == issue_id)
@@ -154,10 +149,10 @@ fn key_at(text: &str) -> Option<String> {
 
 /// Whether the pull request already has mothership's reply that no issue was found. Its own
 /// comments tell, so the answer outlasts a restart without anything in `state.json`.
-async fn answered_no_issue(app: &App, feedback: &Feedback) -> Result<bool> {
+async fn answered_no_issue(hook: &Hook, feedback: &Feedback) -> Result<bool> {
     let number = feedback.number.to_string();
     let out = gh(
-        app,
+        hook,
         feedback,
         &[
             "pr",
@@ -186,11 +181,11 @@ fn has_no_issue_reply(view: &Value) -> bool {
 
 /// A conversation comment on the pull request, marked like `gh-reply`'s so it never comes
 /// back as feedback.
-async fn reply(app: &App, feedback: &Feedback, text: &str) -> Result<()> {
+async fn reply(hook: &Hook, feedback: &Feedback, text: &str) -> Result<()> {
     let number = feedback.number.to_string();
     let body = format!("{text}\n\n{MARKER}");
     gh(
-        app,
+        hook,
         feedback,
         &[
             "pr",
@@ -206,9 +201,8 @@ async fn reply(app: &App, feedback: &Feedback, text: &str) -> Result<()> {
     Ok(())
 }
 
-async fn gh(app: &App, feedback: &Feedback, args: &[&str]) -> Result<Vec<u8>> {
-    let github = app.github.as_ref().context("github feedback is off")?;
-    github.gh(&feedback.repo, args).await
+async fn gh(hook: &Hook, feedback: &Feedback, args: &[&str]) -> Result<Vec<u8>> {
+    hook.github.gh(&feedback.repo, args).await
 }
 
 #[cfg(test)]

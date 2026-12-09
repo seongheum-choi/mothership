@@ -1,8 +1,8 @@
 //! Logging in to the GitHub App with the device flow: at startup, with no user token stored,
 //! the log says where to enter a code, and the token arrives once the operator has.
 
-use super::user_token::{Answer, grant, post_form};
-use crate::{app::App, store::now_secs};
+use super::user_token::{Answer, UserToken, grant, post_form};
+use crate::store::now_secs;
 use anyhow::{Result, bail};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
@@ -18,13 +18,13 @@ struct Authorization {
 
 /// Starts the device flow when the app is set up and no login is stored. A code that expires
 /// unused is not renewed; the next start asks again.
-pub fn start(app: &Arc<App>) {
-    if app.github_user.is_none() || app.store.read(|s| s.github_user.is_some()) {
+pub fn start(user: Option<&Arc<UserToken>>) {
+    let Some(user) = user.filter(|u| u.store.read(|s| s.github_user.is_none())) else {
         return;
-    }
-    let app = app.clone();
+    };
+    let user = Arc::clone(user);
     tokio::spawn(async move {
-        if let Err(e) = login(&app).await {
+        if let Err(e) = login(&user).await {
             tracing::error!(
                 "GitHub App login failed: {e:#}; agents use AGENT_ENV's GH_TOKEN until a restart \
                  logs in"
@@ -33,10 +33,10 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-async fn login(app: &App) -> Result<()> {
-    let cfg = &app.github_user.as_ref().expect("checked by start").cfg;
+async fn login(user: &UserToken) -> Result<()> {
+    let cfg = &user.cfg;
     let code: Authorization = post_form(
-        app,
+        user,
         "login/device/code",
         &[("client_id", cfg.client_id.as_str())],
         "GitHub device code endpoint",
@@ -57,9 +57,9 @@ async fn login(app: &App) -> Result<()> {
     ];
     while now_secs() < deadline {
         tokio::time::sleep(Duration::from_secs(interval)).await;
-        match grant(app, cfg, &form).await?.answer(now_secs()) {
+        match grant(user, &form).await?.answer(now_secs()) {
             Answer::Tokens(tokens) => {
-                app.store.update(|s| s.github_user = Some(tokens));
+                user.store.update(|s| s.github_user = Some(tokens));
                 tracing::info!("GitHub App login done; agents get its user token as GH_TOKEN");
                 return Ok(());
             }
