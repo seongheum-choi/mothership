@@ -44,11 +44,10 @@ use std::{
 };
 
 pub struct Linear {
-    /// GraphQL, the OAuth token and the pinned workspace.
-    pub api: Api,
+    /// GraphQL, the OAuth token and the pinned workspace; shared with the OAuth and MCP routes.
+    pub api: Arc<Api>,
     /// Held while mothership opens a session itself, until the session is recorded.
     opening: tokio::sync::Mutex<()>,
-    oauth_state: Mutex<Option<String>>,
     /// Comments `mothership session reply` posted, until Linear's webhook for them comes.
     posted_replies: tokio::sync::Mutex<HashSet<String>>,
     /// Pull requests each session's running turn has mentioned so far.
@@ -56,24 +55,30 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// The surface on `api`, with no session being opened, no reply posted and no pull
+    /// request mentioned yet.
     pub fn new(api: Api) -> Self {
         Self {
-            api,
+            api: Arc::new(api),
             opening: tokio::sync::Mutex::default(),
-            oauth_state: Mutex::default(),
             posted_replies: tokio::sync::Mutex::default(),
             turn_prs: Mutex::default(),
         }
     }
 }
 
-pub fn routes() -> Router<Arc<App>> {
-    Router::new()
-        .route("/linear-webhook", post(webhook::webhook))
-        .route("/webhook", post(webhook::webhook)) // legacy path some Linear apps are configured with
+/// The webhook routes, which still take the instance, and the install and MCP proxy routes,
+/// which get only `api`.
+pub fn routes(api: Arc<Api>) -> Router<Arc<App>> {
+    let api_routes = Router::new()
         .route("/oauth/authorize", get(oauth::authorize))
         .route("/callback", get(oauth::callback))
         .route(mcp::PATH, any(mcp::proxy))
+        .with_state(api);
+    Router::new()
+        .route("/linear-webhook", post(webhook::webhook))
+        .route("/webhook", post(webhook::webhook)) // legacy path some Linear apps are configured with
+        .merge(api_routes)
 }
 
 impl Surface for Linear {

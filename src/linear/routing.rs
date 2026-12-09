@@ -80,7 +80,7 @@ impl Linear {
         }
         if (workspace.is_some() || branch.is_some())
             && self
-                .choose_pre_routing(app, sid, &repos, workspace.as_deref(), branch.as_deref())
+                .choose_pre_routing(sid, &repos, workspace.as_deref(), branch.as_deref())
                 .await?
         {
             return Ok(());
@@ -93,7 +93,7 @@ impl Linear {
         };
         let facts = issue_facts(routing, issue, request);
         let choice = repos::select(&repos, &facts).map_err(Blocked::Ask)?;
-        self.settle(app, sid, choice.repo, &choice.reason).await;
+        self.settle(sid, choice.repo, &choice.reason).await;
         Ok(())
     }
 
@@ -157,10 +157,10 @@ impl Linear {
     }
 
     /// Records the session's repository and tells the requester which one and why.
-    pub(super) async fn settle(&self, app: &Arc<App>, sid: &str, repo: &Repo, reason: &str) {
+    pub(super) async fn settle(&self, sid: &str, repo: &Repo, reason: &str) {
         let name = repo.name.clone();
         tracing::info!("[{sid}] repository {name} ({reason})");
-        app.store.update(|s| {
+        self.api.store.update(|s| {
             if let Some(rec) = s.sessions.get_mut(sid) {
                 rec.repo = Some(name.clone());
             }

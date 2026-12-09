@@ -1,7 +1,8 @@
 //! The Linear MCP server agents get: mothership itself, proxying Linear's hosted MCP with the
 //! token current at each request, so a turn outlives a token refresh.
 
-use crate::app::App;
+use super::Api;
+use crate::config::Config;
 use anyhow::{Context, Result};
 use axum::{
     body::{Body, Bytes},
@@ -34,13 +35,13 @@ const RETURNED: [&str; 2] = ["content-type", "mcp-session-id"];
 static SECRET: LazyLock<String> = LazyLock::new(|| crate::store::random_hex(32));
 
 /// The MCP config pointing the agent at the proxy.
-pub fn config(app: &App, key: &str) -> Result<PathBuf> {
+pub fn config(cfg: &Config, key: &str) -> Result<PathBuf> {
     let config = json!({ "mcpServers": { "linear": {
         "type": "http",
-        "url": format!("http://{}{PATH}", local_addr(&app.cfg.bind)),
+        "url": format!("http://{}{PATH}", local_addr(&cfg.bind)),
         "headers": { "Authorization": format!("Bearer {}", *SECRET) },
     }}});
-    let dir = app.cfg.home.join("mcp");
+    let dir = cfg.home.join("mcp");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.json", crate::store::file_name(key)));
     crate::store::write_private(&path, &serde_json::to_vec(&config)?)?;
@@ -57,7 +58,7 @@ fn local_addr(bind: &str) -> String {
 }
 
 pub async fn proxy(
-    State(app): State<Arc<App>>,
+    State(api): State<Arc<Api>>,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
@@ -70,7 +71,7 @@ pub async fn proxy(
     if !crate::signature::constant_time_eq(given.as_bytes(), SECRET.as_bytes()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match forward(&app, &method, &headers, &body).await {
+    match forward(&api, &method, &headers, &body).await {
         Ok(upstream) => relay(upstream),
         Err(e) => {
             tracing::warn!("Linear MCP proxy: {e:#}");
@@ -81,31 +82,31 @@ pub async fn proxy(
 
 /// Sends the request with the stored token, refreshing it once if Linear rejects it.
 async fn forward(
-    app: &App,
+    api: &Api,
     method: &Method,
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<reqwest::Response> {
-    let token = app.store.read(|s| s.linear.access_token.clone());
-    let upstream = send(app, method, headers, body, &token).await?;
+    let token = api.store.read(|s| s.linear.access_token.clone());
+    let upstream = send(api, method, headers, body, &token).await?;
     if upstream.status() != StatusCode::UNAUTHORIZED {
         return Ok(upstream);
     }
-    app.linear.surface.api.refresh(&token).await?;
-    let token = app.store.read(|s| s.linear.access_token.clone());
-    send(app, method, headers, body, &token).await
+    api.refresh(&token).await?;
+    let token = api.store.read(|s| s.linear.access_token.clone());
+    send(api, method, headers, body, &token).await
 }
 
 async fn send(
-    app: &App,
+    api: &Api,
     method: &Method,
     headers: &HeaderMap,
     body: &Bytes,
     token: &str,
 ) -> Result<reqwest::Response> {
-    let mut req = app
+    let mut req = api
         .http
-        .request(method.clone(), &app.cfg.linear.mcp_url)
+        .request(method.clone(), &api.cfg.mcp_url)
         .bearer_auth(token)
         .body(body.clone());
     for name in FORWARDED {

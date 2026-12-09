@@ -12,6 +12,9 @@ use anyhow::{Context, Result, bail};
 use std::sync::Arc;
 
 impl Linear {
+    /// The `Launch` of session `key`'s next turn: its repository and mode as settled, the
+    /// issue's worktree (cut on the first turn) or the plain directory, and the system prompt
+    /// naming them and how to deliver.
     pub(super) async fn launch_turn(&self, app: &Arc<App>, key: &str) -> Result<Launch> {
         let rec = app
             .store
@@ -36,7 +39,7 @@ impl Linear {
             })
             .transpose()?;
         let (workspace, place) = if repo.git {
-            let (workspace, branch) = self.worktree(app, key, &rec, &repo).await?;
+            let (workspace, branch) = self.worktree(&app.cfg, key, &rec, &repo).await?;
             let place = format!("in a git worktree of `{}` on branch `{branch}`", repo.name);
             (workspace, place)
         } else {

@@ -3,15 +3,19 @@
 //! the session's next turn.
 
 use super::{Linear, start::start_turn, thread::root_comment};
-use crate::{app::App, session::Activity, store::SessionRec};
+use crate::{
+    app::App,
+    session::{Activity, Registry},
+    store::SessionRec,
+};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{fmt::Write as _, sync::Arc};
 
 impl Linear {
     /// Each agent session of `issue`, newest first: its Linear status, what mothership runs for
-    /// it, and its last report.
-    pub async fn session_status(&self, app: &Arc<App>, issue: &str) -> Result<String> {
+    /// it (from `turns`, the Linear registry), and its last report.
+    pub async fn session_status(&self, turns: &Registry<Self>, issue: &str) -> Result<String> {
         let found = self.api.issue_sessions(issue).await?;
         let mut out = format!(
             "{} {}: {} agent session(s), newest first\n",
@@ -22,9 +26,8 @@ impl Linear {
         let now = crate::store::now_secs();
         for session in &found.sessions {
             let sid = session["id"].as_str().unwrap_or_default();
-            let rec = app.store.read(|s| s.sessions.get(sid).cloned());
-            let running = app.linear.running(sid);
-            let turn = turn_state(rec.as_ref(), running, app.linear.activity(sid), now);
+            let rec = self.api.store.read(|s| s.sessions.get(sid).cloned());
+            let turn = turn_state(rec.as_ref(), turns.running(sid), turns.activity(sid), now);
             let _ = write!(
                 out,
                 "\nsession {sid}\n  linear: {}, created {}\n  mothership: {turn}\n",
@@ -63,7 +66,7 @@ impl Linear {
             .iter()
             .find_map(|session| {
                 let sid = session["id"].as_str()?;
-                let rec = app.store.read(|s| s.sessions.get(sid).cloned())?;
+                let rec = self.api.store.read(|s| s.sessions.get(sid).cloned())?;
                 Some((session, rec))
             })
             .with_context(|| format!("{issue} has no agent session of this instance"))?;

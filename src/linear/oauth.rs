@@ -1,8 +1,8 @@
 //! Installing the app: the OAuth authorization redirect and the callback that stores the
 //! tokens once their workspace is the one this instance serves.
 
-use super::Linear;
-use crate::{app::App, shared::Tokens, store::random_hex};
+use super::Api;
+use crate::{shared::Tokens, store::random_hex};
 use anyhow::Result;
 use axum::{
     extract::{Query, State},
@@ -14,23 +14,18 @@ use std::{collections::HashMap, sync::Arc};
 /// Only installs into an empty token store: the endpoint is public, so once installed nobody
 /// can swap in their own workspace. To install again, clear `linear` in state.json and restart.
 pub(super) async fn authorize(
-    State(app): State<Arc<App>>,
+    State(api): State<Arc<Api>>,
 ) -> Result<Redirect, (StatusCode, &'static str)> {
-    if app.store.read(|s| !s.linear.access_token.is_empty()) {
+    if api.store.read(|s| !s.linear.access_token.is_empty()) {
         return Err((StatusCode::FORBIDDEN, "already installed"));
     }
     let state = random_hex(16);
-    *app.linear
-        .surface
-        .oauth_state
-        .lock()
-        .expect("oauth lock poisoned") = Some(state.clone());
-    let redirect_uri = format!("{}/callback", app.cfg.base_url);
+    *api.oauth_state.lock().expect("oauth lock poisoned") = Some(state.clone());
     let url = reqwest::Url::parse_with_params(
         "https://linear.app/oauth/authorize",
         [
-            ("client_id", app.cfg.linear.client_id.as_str()),
-            ("redirect_uri", &redirect_uri),
+            ("client_id", api.cfg.client_id.as_str()),
+            ("redirect_uri", &api.redirect_uri),
             ("response_type", "code"),
             ("scope", "read,write,app:assignable,app:mentionable"),
             ("actor", "app"),
@@ -42,15 +37,10 @@ pub(super) async fn authorize(
 }
 
 pub(super) async fn callback(
-    State(app): State<Arc<App>>,
+    State(api): State<Arc<Api>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> (StatusCode, String) {
-    let linear = &app.linear.surface;
-    let expected = linear
-        .oauth_state
-        .lock()
-        .expect("oauth lock poisoned")
-        .take();
+    let expected = api.oauth_state.lock().expect("oauth lock poisoned").take();
     if expected.is_none() || q.get("state") != expected.as_ref() {
         return (
             StatusCode::BAD_REQUEST,
@@ -60,7 +50,7 @@ pub(super) async fn callback(
     let Some(code) = q.get("code") else {
         return (StatusCode::BAD_REQUEST, "missing code".into());
     };
-    let tokens = match linear.exchange_code(&app, code).await {
+    let tokens = match api.exchange_code(code).await {
         Ok(tokens) => tokens,
         Err(e) => {
             return (
@@ -69,13 +59,7 @@ pub(super) async fn callback(
             );
         }
     };
-    let ws = match app
-        .linear
-        .surface
-        .api
-        .workspace_of(&tokens.access_token)
-        .await
-    {
+    let ws = match api.workspace_of(&tokens.access_token).await {
         Ok(ws) => ws,
         Err(e) => {
             return (
@@ -84,7 +68,7 @@ pub(super) async fn callback(
             );
         }
     };
-    if let Err(e) = linear.api.pin(ws) {
+    if let Err(e) = api.pin(ws) {
         // The details name workspaces, so they stay in the log, not the public response.
         tracing::warn!("refused Linear install: {e:#}");
         return (
@@ -92,22 +76,20 @@ pub(super) async fn callback(
             "this instance serves another Linear workspace".into(),
         );
     }
-    app.store.update(|s| s.linear = tokens);
+    api.store.update(|s| s.linear = tokens);
     (
         StatusCode::OK,
         "Linear authorized. You can close this tab.".into(),
     )
 }
 
-impl Linear {
-    async fn exchange_code(&self, app: &App, code: &str) -> Result<Tokens> {
-        let redirect_uri = format!("{}/callback", app.cfg.base_url);
-        self.api
-            .token_request(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", &redirect_uri),
-            ])
-            .await
+impl Api {
+    async fn exchange_code(&self, code: &str) -> Result<Tokens> {
+        self.token_request(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", &self.redirect_uri),
+        ])
+        .await
     }
 }

@@ -109,7 +109,7 @@ async fn handle(app: &Arc<App>, request: Request) -> Result<String> {
     app.refresh();
     let linear = &app.linear.surface;
     match request {
-        Request::Status { issue } => linear.session_status(app, &issue).await,
+        Request::Status { issue } => linear.session_status(&app.linear, &issue).await,
         Request::Reply {
             issue,
             body,

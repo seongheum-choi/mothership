@@ -8,7 +8,7 @@ impl App {
     pub fn router(self: &Arc<Self>) -> Router {
         let mut router = Router::new()
             .route("/status", get(status::status))
-            .merge(crate::linear::routes());
+            .merge(crate::linear::routes(Arc::clone(&self.linear.surface.api)));
         if let Some(hook) = self.zulip_hook() {
             router = router.merge(crate::zulip::routes(hook));
         }

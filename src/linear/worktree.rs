@@ -1,19 +1,16 @@
 //! The session's git worktree: cut on the first turn, remembered, and cut again when it is gone.
 
 use super::Linear;
-use crate::{app::App, repos::Repo, store::SessionRec, worktree};
+use crate::{config::Config, repos::Repo, store::SessionRec, worktree};
 use anyhow::Result;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 impl Linear {
     /// The issue's worktree of a git repository and the branch it is on, created on the
     /// first turn and remembered after that.
     pub(super) async fn worktree(
         &self,
-        app: &Arc<App>,
+        cfg: &Config,
         key: &str,
         rec: &SessionRec,
         repo: &Repo,
@@ -33,21 +30,15 @@ impl Linear {
                 }
             },
         };
-        let dir = issue_dir(
-            &app.cfg.worktrees_dir,
-            &dir_name(rec),
-            &repo.path,
-            &repo.name,
-        )
-        .await;
-        let git_env = crate::config::git_credentials::git_env(app.cfg.gerrit.as_ref());
+        let dir = issue_dir(&cfg.worktrees_dir, &dir_name(rec), &repo.path, &repo.name).await;
+        let git_env = crate::config::git_credentials::git_env(cfg.gerrit.as_ref());
         let workspace =
             worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &git_env).await?;
-        if let Some(mise) = crate::host::MiseInstall::of(&app.cfg, &app.store, repo) {
+        if let Some(mise) = crate::host::MiseInstall::of(cfg, &self.api.store, repo) {
             mise.start();
         }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);
-        app.store.update(|s| {
+        self.api.store.update(|s| {
             if let Some(r) = s.sessions.get_mut(key) {
                 r.workspace = Some(workspace.clone());
                 r.branch = Some(branch.clone());
