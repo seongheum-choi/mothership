@@ -2,11 +2,10 @@
 //! works fed to it, and whether it ended on Claude Code's usage limit.
 
 use super::{
-    Msg, Outcome, Surface, Update,
+    Msg, Outcome, Surface, Turn, Update,
     background::Background,
     log::Answers,
     relay::{ProgressTail, Relay},
-    turn::Turn,
 };
 use crate::agent::{Agent, Event, Launch, limit};
 use crate::shared::Runner;
@@ -40,7 +39,7 @@ impl<S: Surface> Turn<'_, S> {
         queued: &mut Vec<(String, S::Ticket)>,
         progress: &mut ProgressTail,
     ) -> Result<Ended> {
-        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
+        let (instance, surface, key) = (self.instance, &self.surface, self.key);
         let runner = launch.runner;
         let pinned = launch.pinned;
         let can_switch = runner == Runner::Claude && !pinned && instance.codex_installed();
@@ -71,7 +70,7 @@ impl<S: Surface> Turn<'_, S> {
             tokio::select! {
                 events = agent.next() => {
                     let Some(events) = events? else { break };
-                    self.reg.note(key, |a| a.last_event = crate::store::now_secs());
+                    self.activities.note(key, |a| a.last_event = crate::store::now_secs());
                     for event in events {
                         match event {
                             Event::Started { session_id } => {
@@ -90,7 +89,7 @@ impl<S: Surface> Turn<'_, S> {
                             }
                             Event::Background { live } => {
                                 background.set_live(live);
-                                self.reg.note(key, |a| a.background = live);
+                                self.activities.note(key, |a| a.background = live);
                             }
                             Event::Result { text, is_error } => {
                                 for update in relay.flush_except(&text) {
@@ -141,7 +140,7 @@ impl<S: Surface> Turn<'_, S> {
     async fn relay_progress(&self, progress: &mut ProgressTail) {
         for line in progress.read_new() {
             let update = Update::Progress(line);
-            self.reg.surface.update(self.key, update).await;
+            self.surface.update(self.key, update).await;
         }
     }
 
@@ -155,7 +154,7 @@ impl<S: Surface> Turn<'_, S> {
         tickets: &mut Vec<S::Ticket>,
         queued: &mut Vec<(String, S::Ticket)>,
     ) -> Result<bool> {
-        let (surface, key) = (&self.reg.surface, self.key);
+        let (surface, key) = (&self.surface, self.key);
         match msg {
             Msg::Prompt { text, ticket } if agent.accepts_input() => {
                 agent.send(&text).await?;
