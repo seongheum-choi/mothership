@@ -101,11 +101,18 @@ impl App {
             Arc::clone(&store),
         );
         let bin_dirs = agent::bin_dirs(github.as_deref(), gerrit.as_deref());
-        let linear = Linear::new(api, Arc::clone(&cfg), Arc::clone(&live), bin_dirs);
+        let settings = crate::linear::Settings::of(&cfg, bin_dirs);
+        let linear = Linear::new(api, settings, Arc::clone(&live));
         let linear = Arc::new(Registry::new(linear));
         let zulip = (cfg.zulip.clone()).map(|z| {
-            let (cfg, live, store) = (Arc::clone(&cfg), Arc::clone(&live), Arc::clone(&store));
-            Arc::new(Registry::new(Zulip::new(z, http.clone(), cfg, live, store)))
+            let (live, store) = (Arc::clone(&live), Arc::clone(&store));
+            Arc::new(Registry::new(Zulip::new(
+                z,
+                http.clone(),
+                &cfg,
+                live,
+                store,
+            )))
         });
         let github_user = (cfg.github_app.clone())
             .map(|c| Arc::new(UserToken::new(c, http.clone(), Arc::clone(&store))));

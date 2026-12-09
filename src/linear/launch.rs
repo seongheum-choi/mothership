@@ -2,15 +2,58 @@
 //! system prompt that names them.
 
 use super::Linear;
-use crate::{modes, session::Place};
+use crate::{
+    config::{Config, GerritConfig},
+    modes,
+    session::Place,
+    shared::ReviewBackend,
+};
 use anyhow::{Context, Result, bail};
+use std::path::PathBuf;
+
+/// What the Linear surface reads of the instance's settings, and nothing else of them.
+pub struct Settings {
+    /// `MOTHERSHIP_HOME`, where the modes are.
+    pub home: PathBuf,
+    pub agent_name: String,
+    pub extra_prompt: Option<String>,
+    pub review: ReviewBackend,
+    /// `HOST_SANDBOX` is set, so the repository's commands and its `git` and `sandbox` runs
+    /// are in the system prompt.
+    pub host_runs: bool,
+    pub worktrees_dir: PathBuf,
+    /// `MISE_BIN`, for the `mise_install` a new worktree starts.
+    pub mise_bin: String,
+    /// Gerrit's settings, when it is on: its URL for change links and the credentials a
+    /// worktree fetches with.
+    pub gerrit: Option<GerritConfig>,
+    /// The reply wrappers' directories, which the agent must be able to read.
+    pub bin_dirs: Vec<PathBuf>,
+}
+
+impl Settings {
+    /// The Linear surface's part of `cfg`, with the reply wrappers' `bin_dirs`.
+    pub fn of(cfg: &Config, bin_dirs: Vec<PathBuf>) -> Self {
+        Self {
+            home: cfg.home.clone(),
+            agent_name: cfg.agent_name.clone(),
+            extra_prompt: cfg.extra_prompt.clone(),
+            review: cfg.review,
+            host_runs: cfg.agent.host_sandbox.is_some(),
+            worktrees_dir: cfg.worktrees_dir.clone(),
+            mise_bin: cfg.agent.mise_bin.clone(),
+            gerrit: cfg.gerrit.clone(),
+            bin_dirs,
+        }
+    }
+}
 
 impl Linear {
     /// The `Place` of session `key`'s next turn: its repository and mode as settled, the
     /// issue's worktree (cut on the first turn) or the plain directory, and the system prompt
     /// naming them and how to deliver.
     pub(super) async fn turn_place(&self, key: &str) -> Result<Place> {
-        let cfg = &*self.cfg;
+        let cfg = &self.settings;
         let rec = (self.api.store)
             .read(|s| s.sessions.get(key).cloned())
             .context("unknown agent session")?;
@@ -32,7 +75,7 @@ impl Linear {
             })
             .transpose()?;
         let (workspace, place) = if repo.git {
-            let (workspace, branch) = self.worktree(cfg, key, &rec, &repo).await?;
+            let (workspace, branch) = self.worktree(key, &rec, &repo).await?;
             let place = format!("in a git worktree of `{}` on branch `{branch}`", repo.name);
             (workspace, place)
         } else {
@@ -62,7 +105,7 @@ impl Linear {
                 .unwrap_or(repo.review_backend(cfg.review).instructions()),
         );
         system_prompt.push_str(&work_instructions(mode.as_ref(), &delivery));
-        if cfg.agent.host_sandbox.is_some() {
+        if cfg.host_runs {
             system_prompt.extend(crate::host::commands_prompt(
                 &repo.commands,
                 &repo.command_whens,
@@ -78,7 +121,7 @@ impl Linear {
         }
 
         let mut readable = vec![repo.path.clone()];
-        readable.extend(self.bin_dirs.iter().cloned());
+        readable.extend(cfg.bin_dirs.iter().cloned());
         Ok(Place {
             surface: "linear",
             cwd: workspace,

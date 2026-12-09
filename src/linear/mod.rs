@@ -23,13 +23,14 @@ mod worktree;
 
 pub use api::Api;
 pub use create::Opening;
+pub use launch::Settings;
 pub use mcp::config as mcp_config;
 pub use review_sessions::ReviewSessions;
 pub use start::release;
 
 use crate::{
     app::App,
-    config::{Config, Live},
+    config::Live,
     session::{Outcome, Place, Surface, Update, choice},
 };
 use activity::{prefixed, thought, tool_activity};
@@ -40,19 +41,16 @@ use axum::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 pub struct Linear {
     /// GraphQL, the OAuth token and the pinned workspace; shared with the OAuth and MCP routes.
     pub api: Arc<Api>,
-    /// The instance's settings: its home, agent name, prompts, review and host runs.
-    cfg: Arc<Config>,
+    /// What its turns read of the instance's settings.
+    settings: Settings,
     /// The repository list sessions are routed to, as last reloaded.
     live: Arc<Live>,
-    /// The reply wrappers' directories, which the agent must be able to read.
-    bin_dirs: Vec<PathBuf>,
     /// Held while mothership opens a session itself, until the session is recorded.
     opening: tokio::sync::Mutex<()>,
     /// Comments `mothership session reply` posted, until Linear's webhook for them comes.
@@ -63,13 +61,12 @@ pub struct Linear {
 
 impl Linear {
     /// The surface on `api`, with no session being opened, no reply posted and no pull
-    /// request mentioned yet; its turns read `cfg` and `live` and may read `bin_dirs`.
-    pub fn new(api: Api, cfg: Arc<Config>, live: Arc<Live>, bin_dirs: Vec<PathBuf>) -> Self {
+    /// request mentioned yet; its turns read `settings` and the repositories in `live`.
+    pub fn new(api: Api, settings: Settings, live: Arc<Live>) -> Self {
         Self {
             api: Arc::new(api),
-            cfg,
+            settings,
             live,
-            bin_dirs,
             opening: tokio::sync::Mutex::default(),
             posted_replies: tokio::sync::Mutex::default(),
             turn_prs: Mutex::default(),

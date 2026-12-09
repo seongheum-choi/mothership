@@ -13,12 +13,11 @@ use std::collections::BTreeMap;
 const MAX_REPLY: usize = 9_500;
 
 fn place(zulip: &Zulip, key: &str) -> Result<Place> {
-    let cfg = &zulip.instance;
     let rec = (zulip.store)
         .read(|s| s.sessions.get(key).cloned())
         .context("unknown conversation")?;
     let repos = zulip.live.repos();
-    let workspace = cfg.home.join("zulip-workspaces").join(file_name(key));
+    let workspace = zulip.workspaces.join(file_name(key));
     std::fs::create_dir_all(&workspace)?;
     let system_prompt = format!(
         "You are {agent}, answering in a Zulip conversation ({location}). Every message you \
@@ -34,7 +33,7 @@ fn place(zulip: &Zulip, key: &str) -> Result<Place> {
          Your final reply is posted to Zulip as written, so keep it short. Zulip renders \
          Markdown links, bold, tables and fenced code blocks (give them a language). Do not use \
          headings; put a bold line on its own instead. Mention people as @**Full Name**.",
-        agent = cfg.agent_name,
+        agent = zulip.agent_name,
         location = rec.title,
         repos = repo_list(&repos),
     );
@@ -54,7 +53,7 @@ fn place(zulip: &Zulip, key: &str) -> Result<Place> {
         sandbox_image: None,
         sandbox_limits: Ok(crate::shared::limits::Limits::default()),
         git: None,
-        permission_mode: cfg.agent.chat_permission_mode.clone(),
+        permission_mode: zulip.permission_mode.clone(),
         mode: None,
         repo: None,
     })

@@ -198,7 +198,10 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         sandbox_limits: launch.sandbox_limits.clone(),
         mise: (launch.git.as_ref())
             .and_then(|g| crate::repos::owning(&app.repos(), &g.clone).cloned())
-            .and_then(|repo| host::MiseInstall::of(&app.cfg, &app.store, &repo)),
+            .and_then(|repo| {
+                let (cfg, bin) = (&app.cfg, &app.cfg.agent.mise_bin);
+                host::MiseInstall::of(&cfg.home, bin, cfg.gerrit.as_ref(), &app.store, &repo)
+            }),
         git: host::GitRuns::new(launch.git.clone(), marker),
         container_runtime: Arc::clone(&app.container_runtime),
         codex: app
