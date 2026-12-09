@@ -86,7 +86,7 @@ async fn serve() -> Result<()> {
             allowlist.display()
         );
     }
-    if app.linear.surface.api.cfg.workspace.is_none() {
+    if app.linear.surface.api.required_workspace().is_none() {
         tracing::warn!(
             "LINEAR_WORKSPACE is not set: whichever workspace installs the app first is pinned"
         );
