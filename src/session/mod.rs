@@ -130,6 +130,11 @@ impl<S: Surface> Registry<S> {
         }
     }
 
+    /// What its turns get of the instance.
+    pub fn instance(&self) -> &Arc<Instance> {
+        &self.instance
+    }
+
     /// The conversations with a worker, and the sender to each.
     fn live(&self) -> MutexGuard<'_, HashMap<String, mpsc::UnboundedSender<Msg<S::Ticket>>>> {
         self.live.lock().expect("live lock poisoned")

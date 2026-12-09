@@ -2,14 +2,13 @@
 //! changes, handled in the background.
 
 use super::{
-    Api,
+    Api, Hook,
     cleanup::{issue_change, on_issue_change},
     on_pull_request,
     pin::admits,
     start::start_turn,
 };
 use crate::{
-    app::App,
     config::trusts,
     session::{Outcome, Surface},
 };
@@ -33,7 +32,7 @@ fn verify(secret: &str, body: &[u8], signature: &str, now_ms: u64) -> Option<Val
 }
 
 pub(super) async fn webhook(
-    State(app): State<Arc<App>>,
+    State(hook): State<Arc<Hook>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
@@ -44,7 +43,7 @@ pub(super) async fn webhook(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let api = &app.linear.surface.api;
+    let api = &hook.linear.surface.api;
     let Some(payload) = verify(&api.cfg.webhook_secret, &body, signature, now_ms) else {
         return StatusCode::UNAUTHORIZED;
     };
@@ -60,17 +59,18 @@ pub(super) async fn webhook(
         return StatusCode::FORBIDDEN;
     }
     // Linear wants a 200 within 5 seconds; the work happens in the background.
-    tokio::spawn(handle(app, payload));
+    tokio::spawn(handle(hook, payload));
     StatusCode::OK
 }
 
 /// Runs only for webhooks `admits` let through, so issue changes in another workspace never
 /// stop sessions or remove worktrees here.
-async fn handle(app: Arc<App>, p: Value) {
-    app.instance.refresh();
-    let api = &app.linear.surface.api;
+async fn handle(hook: Arc<Hook>, p: Value) {
+    let linear = &hook.linear;
+    linear.instance().refresh();
+    let api = &linear.surface.api;
     if let Some(change) = issue_change(&p) {
-        on_issue_change(&app, change).await;
+        on_issue_change(linear, change).await;
         return;
     }
     if p["type"] != "AgentSessionEvent" {
@@ -91,11 +91,11 @@ async fn handle(app: Arc<App>, p: Value) {
         .flatten();
     let issue = recorded.as_ref().unwrap_or(&p["agentSession"]["issue"]);
     let (prompt, request) = match p["action"].as_str() {
-        Some("created") if app.linear.surface.opened_here(sid).await => {
+        Some("created") if linear.surface.opened_here(sid).await => {
             tracing::info!("[{sid}] linear created: opened by mothership, already started");
             return;
         }
-        Some("prompted") if app.linear.surface.posted_here(&p).await => {
+        Some("prompted") if linear.surface.posted_here(&p).await => {
             tracing::info!("[{sid}] linear prompted: a reply from the CLI, already running");
             return;
         }
@@ -105,7 +105,7 @@ async fn handle(app: Arc<App>, p: Value) {
         }
         // Even when recorded already: the issue's state is not this session's to move.
         Some("created") if issueless => {
-            on_pull_request::open(&app, sid, &p).await;
+            on_pull_request::open(linear, hook.github.as_deref(), sid, &p).await;
             return;
         }
         Some("created") => {
@@ -127,8 +127,8 @@ async fn handle(app: Arc<App>, p: Value) {
             )
         }
         Some("prompted") if p["agentActivity"]["signal"] == "stop" => {
-            if !app.linear.stop(sid, None) {
-                app.linear
+            if !linear.stop(sid, None) {
+                linear
                     .surface
                     .finish(sid, Vec::new(), Outcome::Stopped(None))
                     .await;
@@ -155,7 +155,7 @@ async fn handle(app: Arc<App>, p: Value) {
         }
     };
     tracing::info!("[{sid}] linear {} on {}", p["action"], issue["identifier"]);
-    start_turn(&app, sid, issue, prompt, request).await;
+    start_turn(linear, sid, issue, prompt, request).await;
 }
 
 /// Logs why the session's event starts nothing and tells the requester, so no event is dropped

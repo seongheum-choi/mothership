@@ -105,7 +105,7 @@ async fn serve() -> Result<()> {
             .await
             .context("pinning the Linear workspace")?;
         // Prompts held for the restart that started this process.
-        linear::release(&app);
+        linear::release(&app.linear);
     }
     github::start_login(app.instance.github_user.as_ref());
     if let Some(tunnel) = tunnel {
@@ -115,7 +115,7 @@ async fn serve() -> Result<()> {
         .await
         .with_context(|| format!("binding {}", app.cfg.bind))?;
     // After the port: a second instance on this home stops there, before it takes the socket.
-    let control = control::listen(&app)
+    let control = control::listen(&app.linear)
         .inspect_err(|e| tracing::warn!("`mothership session` is off: {e:#}"))
         .is_ok();
     tracing::info!(
@@ -162,7 +162,7 @@ async fn drain_signals(app: std::sync::Arc<app::App>, (mut drain, mut resume): S
             _ = resume.recv() => {
                 app.instance.set_draining(false);
                 tracing::info!("drain ended; running the turns it held");
-                linear::release(&app);
+                linear::release(&app.linear);
             }
         }
     }

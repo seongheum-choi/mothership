@@ -29,9 +29,9 @@ pub use review_sessions::ReviewSessions;
 pub use start::release;
 
 use crate::{
-    app::App,
     config::Live,
-    session::{Outcome, Place, Surface, Update, choice},
+    github::GitHub,
+    session::{Outcome, Place, Registry, Surface, Update, choice},
 };
 use activity::{prefixed, thought, tool_activity};
 use anyhow::Result;
@@ -74,17 +74,26 @@ impl Linear {
     }
 }
 
-/// The webhook routes, which still take the instance, and the install and MCP proxy routes,
-/// which get only `api`.
-pub fn routes(api: Arc<Api>) -> Router<Arc<App>> {
+/// What Linear's webhook routes get; the composition root (`app/`) builds it.
+pub struct Hook {
+    /// The sessions, and through them the instance their turns run on.
+    pub linear: Arc<Registry<Linear>>,
+    /// GitHub, when it is on: a session opened on a pull request finds its issue through it.
+    pub github: Option<Arc<GitHub>>,
+}
+
+/// The webhook routes on `hook`, and the install and MCP proxy routes, which get only the
+/// `Api`.
+pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
     let api_routes = Router::new()
         .route("/oauth/authorize", get(oauth::authorize))
         .route("/callback", get(oauth::callback))
         .route(mcp::PATH, any(mcp::proxy))
-        .with_state(api);
+        .with_state(Arc::clone(&hook.linear.surface.api));
     Router::new()
         .route("/linear-webhook", post(webhook::webhook))
         .route("/webhook", post(webhook::webhook)) // legacy path some Linear apps are configured with
+        .with_state(Arc::new(hook))
         .merge(api_routes)
 }
 
