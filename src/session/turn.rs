@@ -4,8 +4,8 @@
 use super::{Msg, Outcome, Registry, Surface, Update, process::Ended, relay::ProgressTail};
 use crate::{
     agent::{Launch, limit},
-    app::App,
     host,
+    instance::Instance,
     shared::Runner,
 };
 use anyhow::Result;
@@ -13,7 +13,6 @@ use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 
 pub(super) async fn worker<S: Surface>(
-    app: Arc<App>,
     reg: Arc<Registry<S>>,
     key: String,
     mut rx: mpsc::UnboundedReceiver<Msg<S::Ticket>>,
@@ -43,7 +42,7 @@ pub(super) async fn worker<S: Surface>(
         }
         let texts: Vec<&str> = queued.iter().map(|(text, _)| text.as_str()).collect();
         let text = texts.join("\n\n");
-        if reg.held(&app, &key, &text) {
+        if reg.held(&key, &text) {
             queued.clear();
             continue;
         }
@@ -52,7 +51,7 @@ pub(super) async fn worker<S: Surface>(
             .map(|(_, ticket)| ticket)
             .collect();
         let turn = Turn {
-            app: &app,
+            instance: &reg.instance,
             reg: &reg,
             key: &key,
             started: Instant::now(),
@@ -65,7 +64,7 @@ pub(super) async fn worker<S: Surface>(
 }
 
 pub(super) struct Turn<'a, S: Surface> {
-    pub(super) app: &'a Arc<App>,
+    pub(super) instance: &'a Instance,
     pub(super) reg: &'a Registry<S>,
     pub(super) key: &'a str,
     pub(super) started: Instant,
@@ -80,17 +79,17 @@ impl<S: Surface> Turn<'_, S> {
         rx: &mut mpsc::UnboundedReceiver<Msg<S::Ticket>>,
         queued: &mut Vec<(String, S::Ticket)>,
     ) -> Result<()> {
-        let (app, surface, key) = (self.app, &self.reg.surface, self.key);
+        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
         self.reg.started(key);
         surface.update(key, Update::Working).await;
         let mut launch = self.launch().await?;
-        let _workspace = match app.lock_workspace(&launch.cwd).await {
+        let _workspace = match instance.lock_workspace(&launch.cwd).await {
             guard if launch.cwd.exists() => guard,
             guard => {
                 // A closed issue's cleanup removed the worktree while this turn waited for it.
                 drop(guard);
                 launch = self.launch().await?;
-                app.lock_workspace(&launch.cwd).await
+                instance.lock_workspace(&launch.cwd).await
             }
         };
         let workspace = launch
@@ -102,12 +101,12 @@ impl<S: Surface> Turn<'_, S> {
         if let Some(text) = launch.note.take() {
             surface.update(key, Update::thought(text)).await;
         }
-        if let Some(user) = &app.github_user
+        if let Some(user) = &instance.github_user
             && let Some(token) = crate::github::user_token::for_turn(user).await
         {
             crate::github::user_token::set_gh_token(&mut launch.env, token);
         }
-        let (mut progress, mut host) = prepare(app, key, &mut launch)?;
+        let (mut progress, mut host) = prepare(instance, key, &mut launch)?;
         let driven = tokio::select! {
             driven = self.drive_all(launch, prompt, tickets, rx, queued, &mut progress) => driven,
             () = host.broken() => Err(anyhow::anyhow!(
@@ -122,7 +121,7 @@ impl<S: Surface> Turn<'_, S> {
     /// The surface's place for the next turn, with what every agent gets.
     async fn launch(&self) -> Result<Launch> {
         let place = self.reg.surface.place(self.key).await?;
-        self.app.launch(self.key, place)
+        self.instance.launch(self.key, place)
     }
 
     /// Runs `launch`, and once more on Codex with every prompt it was given when Claude Code
@@ -136,7 +135,7 @@ impl<S: Surface> Turn<'_, S> {
         queued: &mut Vec<(String, S::Ticket)>,
         progress: &mut ProgressTail,
     ) -> Result<()> {
-        let (app, surface, key) = (self.app, &self.reg.surface, self.key);
+        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
         let retry = (launch.runner == Runner::Claude).then(|| launch.clone());
         let mut prompt = prompt.to_string();
         let ended = self
@@ -147,7 +146,7 @@ impl<S: Surface> Turn<'_, S> {
             tracing::warn!("[{key}] {text}");
             surface.update(key, Update::thought(text)).await;
             launch.runner = Runner::Codex;
-            launch.resume = app.store.read(|s| {
+            launch.resume = instance.store.read(|s| {
                 let rec = s.sessions.get(key);
                 rec.and_then(|r| r.resume(Runner::Codex))
             });
@@ -162,15 +161,19 @@ impl<S: Surface> Turn<'_, S> {
 /// and `CLAUDE_CODE_TMPDIR`, so no session reads another's temporary files) and the runs it may
 /// ask for, named to the agent in `launch`'s environment, with a [`host::Watch`] serving those
 /// runs.
-fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTail, host::Watch)> {
-    let dir = app.cfg.session_dir(key);
+fn prepare(
+    instance: &Instance,
+    key: &str,
+    launch: &mut Launch,
+) -> Result<(ProgressTail, host::Watch)> {
+    let dir = instance.cfg.session_dir(key);
     if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
         // The progress file of the layout before session directories.
         std::fs::remove_file(&dir)?;
     }
-    let marker = host::broken_marker(&app.cfg.home, &launch.cwd);
+    let marker = host::broken_marker(&instance.cfg.home, &launch.cwd);
     host::refuse_broken(&marker).map_err(anyhow::Error::msg)?;
-    let tmp = app.tmp.create(key)?;
+    let tmp = instance.tmp.create(key)?;
     // After `AGENT_ENV`, so a shared `TMPDIR` from `.env` is overridden.
     for var in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
         launch.env.push((var.into(), tmp.display().to_string()));
@@ -180,14 +183,14 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         "MOTHERSHIP_PROGRESS_FILE".into(),
         progress.path.display().to_string(),
     ));
-    if app.cfg.agent.host_sandbox.is_some() {
+    if instance.cfg.agent.host_sandbox.is_some() {
         launch
             .env
             .push(("MOTHERSHIP_RUNS".into(), dir.display().to_string()));
     }
     let host = host::Host {
         runs: dir,
-        run_root: host::run_root(&app.cfg.home),
+        run_root: host::run_root(&instance.cfg.home),
         progress: progress.handle()?,
         cwd: launch.cwd.clone(),
         env: host::env(&launch.settings, &launch.env),
@@ -197,19 +200,19 @@ fn prepare(app: &Arc<App>, key: &str, launch: &mut Launch) -> Result<(ProgressTa
         sandbox_image: launch.sandbox_image.clone(),
         sandbox_limits: launch.sandbox_limits.clone(),
         mise: (launch.git.as_ref())
-            .and_then(|g| crate::repos::owning(&app.repos(), &g.clone).cloned())
+            .and_then(|g| crate::repos::owning(&instance.repos(), &g.clone).cloned())
             .and_then(|repo| {
-                let (cfg, bin) = (&app.cfg, &app.cfg.agent.mise_bin);
-                host::MiseInstall::of(&cfg.home, bin, cfg.gerrit.as_ref(), &app.store, &repo)
+                let (cfg, bin) = (&instance.cfg, &instance.cfg.agent.mise_bin);
+                host::MiseInstall::of(&cfg.home, bin, cfg.gerrit.as_ref(), &instance.store, &repo)
             }),
         git: host::GitRuns::new(launch.git.clone(), marker),
-        container_runtime: Arc::clone(&app.container_runtime),
-        codex: app
+        container_runtime: Arc::clone(&instance.container_runtime),
+        codex: instance
             .codex_bin()
-            .unwrap_or_else(|| app.cfg.agent.codex_bin.clone().into()),
-        codex_home: host::CodexHome::of(&app.cfg, key),
+            .unwrap_or_else(|| instance.cfg.agent.codex_bin.clone().into()),
+        codex_home: host::CodexHome::of(&instance.cfg, key),
         // Without one, a request still gets an answer: the error that the sandbox cannot start.
-        sandbox: app.cfg.agent.host_sandbox.clone().unwrap_or_default(),
+        sandbox: instance.cfg.agent.host_sandbox.clone().unwrap_or_default(),
     };
     Ok((progress, host::watch(key.to_string(), host)))
 }

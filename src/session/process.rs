@@ -40,30 +40,30 @@ impl<S: Surface> Turn<'_, S> {
         queued: &mut Vec<(String, S::Ticket)>,
         progress: &mut ProgressTail,
     ) -> Result<Ended> {
-        let (app, surface, key) = (self.app, &self.reg.surface, self.key);
+        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
         let runner = launch.runner;
         let pinned = launch.pinned;
-        let can_switch = runner == Runner::Claude && !pinned && app.codex_installed();
+        let can_switch = runner == Runner::Claude && !pinned && instance.codex_installed();
         let codex = match runner {
             Runner::Codex => Some(crate::host::codex_runner(
-                &app.cfg,
-                app.codex_bin(),
+                &instance.cfg,
+                instance.codex_bin(),
                 key,
                 &launch,
             )?),
             Runner::Claude => None,
         };
-        let mut agent = Agent::spawn(&app.claude_bin(), &launch, codex)?;
+        let mut agent = Agent::spawn(&instance.claude_bin(), &launch, codex)?;
         agent.send(prompt).await?;
         let mut relay = Relay::default();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         // An agent blocked before its first output (a macOS privacy dialog under launchd) would
         // otherwise hold the session silently forever.
-        let start_timeout = app.cfg.agent.start_timeout;
+        let start_timeout = instance.cfg.agent.start_timeout;
         let start_deadline = tokio::time::sleep(start_timeout);
         tokio::pin!(start_deadline);
         let mut started = false;
-        let mut background = Background::new(app.cfg.agent.background_timeout);
+        let mut background = Background::new(instance.cfg.agent.background_timeout);
         let mut answers = Answers::default();
         let mut limited = None;
         let mut switching = false;
@@ -76,13 +76,13 @@ impl<S: Surface> Turn<'_, S> {
                         match event {
                             Event::Started { session_id } => {
                                 started = true;
-                                app.store.update(|s| {
+                                instance.store.update(|s| {
                                     s.sessions.entry(key.to_string()).or_default().set_resume(runner, session_id);
                                 });
                             }
                             Event::Limited { resets_at } => {
                                 if let Some(at) = resets_at {
-                                    app.store.update(|s| {
+                                    instance.store.update(|s| {
                                         s.claude_resets_at = Some(limit::later(s.claude_resets_at, at));
                                     });
                                 }

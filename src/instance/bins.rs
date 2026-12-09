@@ -3,11 +3,11 @@
 //! `mise_install`. A missing one is logged and shown on `/status`, so it shows before a turn
 //! fails on it.
 
-use super::App;
+use super::Instance;
 use crate::{agent::limit, shared::Runner};
 use std::path::PathBuf;
 
-impl App {
+impl Instance {
     /// Whether a turn that hit Claude Code's usage limit can move to Codex: `CODEX_BIN` is there
     /// (see [`Self::codex_bin`]) and `HOST_SANDBOX` to confine it (see
     /// [`crate::host::codex_runner`]).
@@ -22,13 +22,13 @@ impl App {
         limit::locate(&self.cfg.agent.codex_bin, self.agent_path().as_deref())
     }
 
-    /// The `PATH` agent processes get: the reply wrappers' directories (see
-    /// [`Self::bin_dirs`]) in front of `AGENT_ENV`'s `PATH`, or of this process's without one.
+    /// The `PATH` agent processes get: the reply wrappers' directories in front of
+    /// `AGENT_ENV`'s `PATH`, or of this process's without one.
     /// `None` when neither changes it, so agents inherit this process's, which
     /// [`limit::locate`] falls back to. The launch and every lookup take it from here.
     pub fn agent_path(&self) -> Option<String> {
         let path = crate::config::last_value(&self.cfg.agent_env, "PATH").map(str::to_owned);
-        let bin_dirs = self.bin_dirs();
+        let bin_dirs = &self.bin_dirs;
         if bin_dirs.is_empty() {
             return path;
         }

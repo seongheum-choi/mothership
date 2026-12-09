@@ -30,19 +30,19 @@ pub(super) async fn status(
         return Err(StatusCode::NOT_FOUND);
     }
     // One look at `.env` and `repos.json` for the whole response; the reads below follow it.
-    app.refresh();
-    let models = app.models();
+    app.instance.refresh();
+    let models = app.instance.models();
     Ok(Json(json!({
         "status": if app.busy() { "busy" } else { "idle" },
         // Also tells `contrib/deploy.sh` that this binary handles SIGUSR1 rather than dying of it.
-        "draining": app.draining(),
+        "draining": app.instance.draining(),
         "sessions": sessions(&app),
         // Set by `contrib/deploy.sh`, so a deploy can tell the new binary answers.
         "commit": option_env!("MOTHERSHIP_COMMIT"),
-        "runner": app.runner(),
-        "claude_limited_until": app.claude_limited_until(),
+        "runner": app.instance.runner(),
+        "claude_limited_until": app.instance.claude_limited_until(),
         // Read by `contrib/swap-binary.sh`, which warns after a deploy while this is not empty.
-        "missing_bins": app.missing_bins().into_iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        "missing_bins": app.instance.missing_bins().into_iter().map(|(key, _)| key).collect::<Vec<_>>(),
         "model": models.model,
         "fallback_model": models.fallback_model,
         "effort": models.effort,

@@ -10,6 +10,7 @@ mod directive;
 mod gerrit;
 mod github;
 mod host;
+mod instance;
 mod linear;
 mod modes;
 mod process_tree;
@@ -62,7 +63,7 @@ async fn serve() -> Result<()> {
             .map(|(k, _)| k.clone())
             .collect()
     });
-    session::orphans::kill_left(&app, closed.iter().map(String::as_str));
+    session::orphans::kill_left(&app.cfg, closed.iter().map(String::as_str));
     // Before `/status` reports `draining`: without a handler, SIGUSR1 would end the process.
     tokio::spawn(drain_signals(app.clone(), drain_signal_streams()?));
 
@@ -106,7 +107,7 @@ async fn serve() -> Result<()> {
         // Prompts held for the restart that started this process.
         linear::release(&app);
     }
-    github::start_login(app.github_user.as_ref());
+    github::start_login(app.instance.github_user.as_ref());
     if let Some(tunnel) = tunnel {
         tokio::spawn(tunnel.supervise());
     }
@@ -123,7 +124,7 @@ async fn serve() -> Result<()> {
         if app.zulip.is_some() { "on" } else { "off" },
         if app.github.is_some() { "on" } else { "off" },
         if app.gerrit.is_some() { "on" } else { "off" },
-        repos::names(&app.repos())
+        repos::names(&app.instance.repos())
     );
     axum::serve(
         listener,
@@ -155,11 +156,11 @@ async fn drain_signals(app: std::sync::Arc<app::App>, (mut drain, mut resume): S
     loop {
         tokio::select! {
             _ = drain.recv() => {
-                app.set_draining(true);
+                app.instance.set_draining(true);
                 tracing::info!("draining: new turns wait for the restart");
             }
             _ = resume.recv() => {
-                app.set_draining(false);
+                app.instance.set_draining(false);
                 tracing::info!("drain ended; running the turns it held");
                 linear::release(&app);
             }

@@ -106,7 +106,7 @@ async fn answer(app: Arc<App>, stream: UnixStream) {
 }
 
 async fn handle(app: &Arc<App>, request: Request) -> Result<String> {
-    app.refresh();
+    app.instance.refresh();
     let linear = &app.linear.surface;
     match request {
         Request::Status { issue } => linear.session_status(&app.linear, &issue).await,

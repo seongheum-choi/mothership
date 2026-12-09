@@ -70,12 +70,7 @@ pub struct Hook {
     pub store: Arc<Store>,
     /// Picks up changes to the repository list before a message is routed.
     pub refresh: Box<dyn Fn() + Send + Sync>,
-    pub submit: Submit,
 }
-
-/// Hands a prompt to its conversation's worker ([`Registry::submit`]), which still takes the
-/// whole instance for the turns it starts.
-pub type Submit = Box<dyn Fn(&str, String, Ticket) + Send + Sync>;
 
 pub struct Ticket {
     message_id: u64,
@@ -183,5 +178,5 @@ async fn handle(hook: Arc<Hook>, p: Value) {
         }
         return;
     }
-    (hook.submit)(&key, prompt, Ticket { message_id, dest });
+    hook.zulip.submit(&key, prompt, Ticket { message_id, dest });
 }

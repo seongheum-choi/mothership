@@ -12,8 +12,8 @@ pub use directives::record;
 use super::Outcome;
 use crate::{
     agent::{Models, limit},
-    app::App,
     config::ModelDefaults,
+    instance::Instance,
     shared::{ModelFields, Runner, efforts},
     store::{Launched, SessionRec, Store},
 };
@@ -42,10 +42,10 @@ pub struct Chosen {
 
 /// What the next turn of `key` runs on and with and, when that changed since its last turn (or
 /// anything but the instance defaults decided it on its first), the line that says so.
-pub fn for_turn(app: &App, key: &str, rec: &SessionRec, scopes: &Scopes<'_>) -> Chosen {
+pub fn for_turn(instance: &Instance, key: &str, rec: &SessionRec, scopes: &Scopes<'_>) -> Chosen {
     // The turn's defaults and its usage limit come from one look at `.env`.
-    app.refresh();
-    let defaults = app.models();
+    instance.refresh();
+    let defaults = instance.models();
     let mut chosen = choose(rec, scopes, &defaults);
     let launched = Launched {
         runner: Some(chosen.runner),
@@ -53,13 +53,13 @@ pub fn for_turn(app: &App, key: &str, rec: &SessionRec, scopes: &Scopes<'_>) -> 
         fallback: chosen.models.fallback.clone(),
         effort: chosen.models.effort.clone(),
     };
-    app.store.update(|s| {
+    instance.store.update(|s| {
         if let Some(rec) = s.sessions.get_mut(key) {
             rec.launched = Some(launched);
         }
     });
     if !chosen.pinned
-        && let Some(resets_at) = app.claude_limit(chosen.runner)
+        && let Some(resets_at) = instance.claude_limit(chosen.runner)
     {
         chosen.runner = Runner::Codex;
         let limited = limit::still_limited(resets_at);

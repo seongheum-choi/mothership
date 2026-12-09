@@ -50,7 +50,7 @@ pub(super) async fn open(app: &Arc<App>, sid: &str, p: &Value) {
             return;
         }
         let names: Vec<&str> = found.names.iter().map(String::as_str).collect();
-        let repos = app.repos();
+        let repos = app.instance.repos();
         let owner =
             sessions::for_pull_request(&app.store, &repos, &found.pull_request, &branch, &names)
                 .await;

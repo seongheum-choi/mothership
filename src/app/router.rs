@@ -22,29 +22,24 @@ impl App {
     }
 
     /// What Zulip's routes get, when Zulip is on.
-    fn zulip_hook(self: &Arc<Self>) -> Option<crate::zulip::Hook> {
-        let zulip = Arc::clone(self.zulip.as_ref()?);
-        let (app, registry) = (Arc::clone(self), Arc::clone(&zulip));
-        let refresh = Arc::clone(self);
+    fn zulip_hook(&self) -> Option<crate::zulip::Hook> {
         Some(crate::zulip::Hook {
-            zulip,
+            zulip: Arc::clone(self.zulip.as_ref()?),
             store: Arc::clone(&self.store),
-            refresh: Box::new(move || refresh.refresh()),
-            submit: Box::new(move |key, text, ticket| registry.submit(&app, key, text, ticket)),
+            refresh: self.refresh(),
         })
     }
 
     /// What GitHub's routes get, when GitHub feedback is on. Copied once, like Gerrit's.
     fn github_hook(self: &Arc<Self>) -> Option<crate::github::Hook> {
         let (cfg, github) = (self.cfg.github.as_ref()?, self.github.as_ref()?);
-        let app = Arc::clone(self);
         Some(crate::github::Hook {
             cfg: cfg.clone(),
             github: Arc::clone(github),
-            live: Arc::clone(&self.live),
+            live: Arc::clone(&self.instance.live),
             store: Arc::clone(&self.store),
             sessions: crate::linear::ReviewSessions::new(self),
-            refresh: Box::new(move || app.refresh()),
+            refresh: self.refresh(),
         })
     }
 
@@ -53,14 +48,19 @@ impl App {
         // Copied once: equal to reading them per request only because neither changes after
         // `App::new`.
         let (cfg, gerrit) = (self.cfg.gerrit.as_ref()?, self.gerrit.as_ref()?);
-        let app = Arc::clone(self);
         Some(crate::gerrit::Hook {
             cfg: cfg.clone(),
             gerrit: Arc::clone(gerrit),
             http: self.http.clone(),
             store: Arc::clone(&self.store),
             sessions: crate::linear::ReviewSessions::new(self),
-            refresh: Box::new(move || app.refresh()),
+            refresh: self.refresh(),
         })
+    }
+
+    /// [`crate::instance::Instance::refresh`], for a surface's routes to call before routing.
+    fn refresh(&self) -> Box<dyn Fn() + Send + Sync> {
+        let instance = Arc::clone(&self.instance);
+        Box::new(move || instance.refresh())
     }
 }

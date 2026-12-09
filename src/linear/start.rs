@@ -42,7 +42,7 @@ pub(super) async fn start_turn(
     let keep = opening || directives.is_ok();
     let ready = match directives.map_err(Blocked::Stuck) {
         Ok(()) => match linear
-            .choose_repo(&app.repos(), sid, issue, request, &mut lookup)
+            .choose_repo(&app.instance.repos(), sid, issue, request, &mut lookup)
             .await
         {
             Ok(()) => {
@@ -83,7 +83,7 @@ pub(super) async fn start_turn(
         Some(first) => format!("{first}\n\n{prompt}"),
         None => prompt,
     };
-    app.linear.submit(app, sid, prompt, ());
+    app.linear.submit(sid, prompt, ());
 }
 
 /// Runs every prompt held while the instance drained for a restart.
@@ -96,7 +96,7 @@ pub fn release(app: &Arc<App>) {
     });
     for (sid, prompt) in held {
         tracing::info!("[{sid}] running the prompt held for the restart");
-        app.linear.submit(app, &sid, prompt, ());
+        app.linear.submit(&sid, prompt, ());
     }
 }
 
