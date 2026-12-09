@@ -59,7 +59,7 @@ impl Host {
             )
             .await?;
         let output = super::process::tail(&out.stdout, 20);
-        let output = match super::request::write_new(log, &out.stdout) {
+        let output = match super::files::write_new(log, &out.stdout) {
             Ok(()) => format!("{output}\n\nWhole output: {}", log.display()),
             Err(e) => format!("{output}\n\nWhole output not kept: {e}"),
         };

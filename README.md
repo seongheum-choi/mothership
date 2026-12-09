@@ -48,7 +48,7 @@ Agents run as `claude -p --input-format stream-json --output-format stream-json`
 
 | To add | Where |
 | --- | --- |
-| A chat or tracker (Slack, GitHub issues) | Implement `session::Surface`, whose `place` returns the `session::Place` its turns run in (the worker makes it a `Launch` with `Instance::launch`), and add its routes in `app/router.rs` |
+| A chat or tracker (Slack, GitHub issues) | Implement `session::Surface`, whose `place` returns the `session::Place` its turns run in (the worker makes it a `Launch` with `Place::launch`), and add its routes in `app/router.rs` |
 | A tunnel (ngrok, ...) | A `tunnel::Tunnel` variant and its command |
 | A review system | A `review::ReviewBackend` variant for its instructions, and a module beside `github/` and `gerrit/` that finds the session its feedback continues and hands it to `review::intake::submit` |
 | An agent runtime | An `agent::Runner` variant and a module in `src/agent/` that builds its command line and turns its output into `agent::Event`s |

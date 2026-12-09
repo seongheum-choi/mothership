@@ -2,7 +2,7 @@
 //! its own environment, in a process group of its own, with a time limit, and nothing it
 //! started left running afterwards.
 
-use super::{Host, TIMEOUT, request};
+use super::{Host, TIMEOUT, files};
 use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -142,7 +142,7 @@ pub(super) struct RunDir(pub(super) PathBuf);
 impl RunDir {
     pub(super) fn create(root: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
-        let dir = root.join(request::unique());
+        let dir = root.join(files::unique());
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         Ok(Self(dir))
     }

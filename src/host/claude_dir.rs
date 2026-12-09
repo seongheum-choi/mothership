@@ -2,6 +2,7 @@
 //! read without following links, compared by digest, and on any difference rebuilt whole with
 //! plain file writes, never a git command, which could run filters the repository configures.
 
+use super::rebuild::Files;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -33,9 +34,6 @@ pub(super) enum Entry {
 
 /// What `.claude` holds, by path relative to it; directories are implied by their files.
 pub(super) type Tree = BTreeMap<PathBuf, Entry>;
-
-/// The files a tree must have, with their contents: path, bytes, executable.
-pub(super) type Files = BTreeMap<PathBuf, (Vec<u8>, bool)>;
 
 /// What is under `root` now: nothing when it is missing, an [`Entry::Other`] at `""` when it is
 /// not a directory or holds more than [`CAP`].

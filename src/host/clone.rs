@@ -79,8 +79,7 @@ async fn git(env: &[(String, String)], args: &[&str]) -> Result<String, String> 
 /// The branch the worktree is on, from its `HEAD`: the session can write both files, so the name
 /// only picks what to fetch from `origin`, and must be a plain branch name.
 pub(super) fn current_branch(cwd: &Path) -> Result<String, String> {
-    let read =
-        |p: &Path| super::request::read_plain(p).map_err(|e| format!("{}: {e}", p.display()));
+    let read = |p: &Path| super::files::read_plain(p).map_err(|e| format!("{}: {e}", p.display()));
     let gitfile = read(&cwd.join(".git"))?;
     let git_dir = gitfile
         .strip_prefix("gitdir:")

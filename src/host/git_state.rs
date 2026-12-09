@@ -90,8 +90,9 @@ mod tests {
         let root = d.join("ws/.claude");
         std::fs::create_dir_all(&root).unwrap();
         let marker = d.join("broken/ws");
-        let files =
-            |text: &str| claude_dir::Files::from([("settings.json".into(), (text.into(), false))]);
+        let files = |text: &str| {
+            super::super::rebuild::Files::from([("settings.json".into(), (text.into(), false))])
+        };
         let ran = |text: &str| std::fs::write(root.join("settings.json"), text).unwrap();
         let read = || std::fs::read_to_string(root.join("settings.json")).unwrap();
         for settle_first in [true, false] {
