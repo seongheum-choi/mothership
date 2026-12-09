@@ -70,10 +70,7 @@ impl<S: Surface> Turn<'_, S> {
                 note.as_ref().map_or_default(|n| format!(": {n}"))
             ),
         }
-        self.reg
-            .surface
-            .finish(self.app, key, tickets, outcome)
-            .await;
+        self.reg.surface.finish(key, tickets, outcome).await;
     }
 }
 

@@ -6,7 +6,7 @@ mod conversation;
 mod surface;
 
 use crate::{
-    config::{ZulipConfig, trusts},
+    config::{Config, Live, ZulipConfig, trusts},
     session::{Registry, choice},
     signature,
     store::Store,
@@ -21,15 +21,33 @@ const RECEIVED: &str = "eyes";
 const ANSWERED: &str = "check";
 const CONTEXT_MESSAGES: u32 = 50;
 
-/// The Zulip surface: its settings and the HTTP client it posts with.
+/// The Zulip surface: its settings and the HTTP client it posts with, and what its turns read
+/// of the instance.
 pub struct Zulip {
     cfg: ZulipConfig,
     http: reqwest::Client,
+    /// The instance's settings: its home, agent name and chat permission mode.
+    instance: Arc<Config>,
+    /// The repositories chat may read, as last reloaded.
+    live: Arc<Live>,
+    store: Arc<Store>,
 }
 
 impl Zulip {
-    pub fn new(cfg: ZulipConfig, http: reqwest::Client) -> Self {
-        Self { cfg, http }
+    pub fn new(
+        cfg: ZulipConfig,
+        http: reqwest::Client,
+        instance: Arc<Config>,
+        live: Arc<Live>,
+        store: Arc<Store>,
+    ) -> Self {
+        Self {
+            cfg,
+            http,
+            instance,
+            live,
+            store,
+        }
     }
 
     fn client(&self) -> Client<'_> {

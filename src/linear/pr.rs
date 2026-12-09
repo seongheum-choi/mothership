@@ -101,8 +101,8 @@ fn continues_number(c: char) -> bool {
 impl Linear {
     /// Remembers the pull requests and changes in the running turn's interim text of session
     /// `key`.
-    pub(super) fn note_pull_requests(&self, cfg: &Config, key: &str, text: &str) {
-        let found = pull_requests(text, gerrit_url(cfg));
+    pub(super) fn note_pull_requests(&self, key: &str, text: &str) {
+        let found = pull_requests(text, gerrit_url(&self.cfg));
         if found.is_empty() {
             return;
         }
@@ -125,12 +125,12 @@ impl Linear {
 
     /// Adds the pull requests the turn mentioned, its reply included, that the session does
     /// not have yet. A failure is logged and leaves them unrecorded, so a later turn retries.
-    pub(super) async fn register_pull_requests(&self, cfg: &Config, key: &str, outcome: &Outcome) {
+    pub(super) async fn register_pull_requests(&self, key: &str, outcome: &Outcome) {
         let reply = match outcome {
             Outcome::Reply(text) => text.as_str(),
             Outcome::Failed(_) | Outcome::Stopped(_) => "",
         };
-        self.note_pull_requests(cfg, key, reply);
+        self.note_pull_requests(key, reply);
         let mut prs = self
             .turn_prs
             .lock()

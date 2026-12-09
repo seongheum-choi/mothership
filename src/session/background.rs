@@ -146,7 +146,7 @@ impl<S: Surface> Turn<'_, S> {
         let waiting = matches!(wait, Wait::Started { .. });
         self.reg.note(self.key, |a| a.waiting = waiting);
         let update = Update::Waiting(wait);
-        self.reg.surface.update(self.app, self.key, update).await;
+        self.reg.surface.update(self.key, update).await;
     }
 }
 

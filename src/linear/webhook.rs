@@ -130,7 +130,7 @@ async fn handle(app: Arc<App>, p: Value) {
             if !app.linear.stop(sid, None) {
                 app.linear
                     .surface
-                    .finish(&app, sid, Vec::new(), Outcome::Stopped(None))
+                    .finish(sid, Vec::new(), Outcome::Stopped(None))
                     .await;
             }
             return;

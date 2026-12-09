@@ -28,9 +28,9 @@ pub use review_sessions::ReviewSessions;
 pub use start::release;
 
 use crate::{
-    agent::Launch,
     app::App,
-    session::{Outcome, Surface, Update, choice},
+    config::{Config, Live},
+    session::{Outcome, Place, Surface, Update, choice},
 };
 use activity::{prefixed, thought, tool_activity};
 use anyhow::Result;
@@ -40,12 +40,19 @@ use axum::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 pub struct Linear {
     /// GraphQL, the OAuth token and the pinned workspace; shared with the OAuth and MCP routes.
     pub api: Arc<Api>,
+    /// The instance's settings: its home, agent name, prompts, review and host runs.
+    cfg: Arc<Config>,
+    /// The repository list sessions are routed to, as last reloaded.
+    live: Arc<Live>,
+    /// The reply wrappers' directories, which the agent must be able to read.
+    bin_dirs: Vec<PathBuf>,
     /// Held while mothership opens a session itself, until the session is recorded.
     opening: tokio::sync::Mutex<()>,
     /// Comments `mothership session reply` posted, until Linear's webhook for them comes.
@@ -56,10 +63,13 @@ pub struct Linear {
 
 impl Linear {
     /// The surface on `api`, with no session being opened, no reply posted and no pull
-    /// request mentioned yet.
-    pub fn new(api: Api) -> Self {
+    /// request mentioned yet; its turns read `cfg` and `live` and may read `bin_dirs`.
+    pub fn new(api: Api, cfg: Arc<Config>, live: Arc<Live>, bin_dirs: Vec<PathBuf>) -> Self {
         Self {
             api: Arc::new(api),
+            cfg,
+            live,
+            bin_dirs,
             opening: tokio::sync::Mutex::default(),
             posted_replies: tokio::sync::Mutex::default(),
             turn_prs: Mutex::default(),
@@ -84,19 +94,19 @@ pub fn routes(api: Arc<Api>) -> Router<Arc<App>> {
 impl Surface for Linear {
     type Ticket = ();
 
-    fn hold(&self, app: &Arc<App>, key: &str, text: &str) -> bool {
-        app.store.update(|s| {
+    fn hold(&self, key: &str, text: &str) -> bool {
+        self.api.store.update(|s| {
             let rec = s.sessions.entry(key.to_string()).or_default();
             start::hold(&mut rec.held, text.to_string());
         });
         true
     }
 
-    async fn launch(&self, app: &Arc<App>, key: &str) -> Result<Launch> {
-        self.launch_turn(app, key).await
+    async fn place(&self, key: &str) -> Result<Place> {
+        self.turn_place(key).await
     }
 
-    async fn update(&self, app: &Arc<App>, key: &str, update: Update) {
+    async fn update(&self, key: &str, update: Update) {
         let (content, ephemeral) = match update {
             Update::Waiting(wait) => return self.show_wait(key, &wait).await,
             Update::Working => {
@@ -105,7 +115,7 @@ impl Surface for Linear {
             }
             Update::Noted => (thought("Got it, adding that to the current work."), true),
             Update::Thought { text, nested } => {
-                self.note_pull_requests(&app.cfg, key, &text);
+                self.note_pull_requests(key, &text);
                 (thought(&prefixed(&text, nested)), false)
             }
             Update::Progress(line) => (thought(&line), false),
@@ -118,11 +128,11 @@ impl Surface for Linear {
         self.api.activity(key, content, ephemeral).await;
     }
 
-    async fn finish(&self, app: &Arc<App>, key: &str, _tickets: Vec<()>, outcome: Outcome) {
-        choice::settle(&app.store, key, &outcome);
+    async fn finish(&self, key: &str, _tickets: Vec<()>, outcome: Outcome) {
+        choice::settle(&self.api.store, key, &outcome);
         self.api
             .activity(key, activity::outcome(&outcome), false)
             .await;
-        self.register_pull_requests(&app.cfg, key, &outcome).await;
+        self.register_pull_requests(key, &outcome).await;
     }
 }

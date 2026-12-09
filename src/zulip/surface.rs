@@ -2,25 +2,23 @@
 
 use super::{ANSWERED, RECEIVED, Ticket, Zulip};
 use crate::{
-    agent::Launch,
-    app::{App, Place},
     repos::Repo,
-    session::{Outcome, Surface, Update, choice},
+    session::{Outcome, Place, Surface, Update, choice},
     store::file_name,
 };
 use anyhow::{Context, Result};
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 /// Zulip rejects longer messages (limit 10000).
 const MAX_REPLY: usize = 9_500;
 
-fn launch(app: &App, key: &str) -> Result<Launch> {
-    let rec = app
-        .store
+fn place(zulip: &Zulip, key: &str) -> Result<Place> {
+    let cfg = &zulip.instance;
+    let rec = (zulip.store)
         .read(|s| s.sessions.get(key).cloned())
         .context("unknown conversation")?;
-    let repos = app.repos();
-    let workspace = app.cfg.home.join("zulip-workspaces").join(file_name(key));
+    let repos = zulip.live.repos();
+    let workspace = cfg.home.join("zulip-workspaces").join(file_name(key));
     std::fs::create_dir_all(&workspace)?;
     let system_prompt = format!(
         "You are {agent}, answering in a Zulip conversation ({location}). Every message you \
@@ -36,7 +34,7 @@ fn launch(app: &App, key: &str) -> Result<Launch> {
          Your final reply is posted to Zulip as written, so keep it short. Zulip renders \
          Markdown links, bold, tables and fenced code blocks (give them a language). Do not use \
          headings; put a bold line on its own instead. Mention people as @**Full Name**.",
-        agent = app.cfg.agent_name,
+        agent = cfg.agent_name,
         location = rec.title,
         repos = repo_list(&repos),
     );
@@ -44,21 +42,22 @@ fn launch(app: &App, key: &str) -> Result<Launch> {
         .iter()
         .map(|r| format!("Edit(/{}/**)", r.path.display()))
         .collect();
-    let place = Place {
+    Ok(Place {
+        rec,
         surface: "zulip",
         cwd: workspace,
         system_prompt,
         readable: repos.iter().map(|r| r.path.clone()).collect(),
-        deny: &read_only,
+        deny: read_only,
         mcp_configs: Vec::new(),
         commands: BTreeMap::new(),
         sandbox_image: None,
         sandbox_limits: Ok(crate::shared::limits::Limits::default()),
         git: None,
-        permission_mode: app.cfg.agent.chat_permission_mode.clone(),
-        scopes: choice::Scopes::default(),
-    };
-    app.launch(key, &rec, place)
+        permission_mode: cfg.agent.chat_permission_mode.clone(),
+        mode: None,
+        repo: None,
+    })
 }
 
 /// One line per repository for the chat system prompt.
@@ -83,22 +82,17 @@ fn repo_list(repos: &[Repo]) -> String {
 impl Surface for Zulip {
     type Ticket = Ticket;
 
-    fn launch(&self, app: &Arc<App>, key: &str) -> impl Future<Output = Result<Launch>> + Send {
-        std::future::ready(launch(app, key))
+    fn place(&self, key: &str) -> impl Future<Output = Result<Place>> + Send {
+        std::future::ready(place(self, key))
     }
 
     /// Chat shows only the answer; the :eyes: reaction already says it is being worked on.
-    fn update(
-        &self,
-        _app: &Arc<App>,
-        _key: &str,
-        _update: Update,
-    ) -> impl Future<Output = ()> + Send {
+    fn update(&self, _key: &str, _update: Update) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
 
-    async fn finish(&self, app: &Arc<App>, key: &str, tickets: Vec<Ticket>, outcome: Outcome) {
-        choice::settle(&app.store, key, &outcome);
+    async fn finish(&self, key: &str, tickets: Vec<Ticket>, outcome: Outcome) {
+        choice::settle(&self.store, key, &outcome);
         let Some(dest) = tickets.last().map(|t| t.dest.clone()) else {
             return;
         };
