@@ -55,7 +55,7 @@ One file, one responsibility. A file's logic, everything before `#[cfg(test)]` m
 Modules depend one way, from the composition root inward, and no two use each other, directly or around a circle: `deslop-please` reports no `module-cycle` and no `tangle`, between top-level modules or inside one. From the inside out:
 
 1. **Leaf types and settings:** `shared/`, `store.rs`, `directive.rs`, `signature.rs`, `process_tree.rs`, `sandbox.rs`, `tunnel.rs`, `config/`, `repos/`, `modes/`, `worktree.rs` and `sessions.rs`. They use only one another.
-2. **Concrete runners:** `agent/`, which runs an agent process, and `host/`, which runs what a session asks for. They use only the layers before them. `host/` and `sandbox.rs` stay concrete: the core calls them directly, with no trait in between.
+2. **Concrete runners:** `agent/`, which runs an agent process, and `host/`, which runs what a session asks for. They use only the layers before them, and `host/` may use `agent/`; `agent/` uses neither `host/` nor anything after it. `host/` and `sandbox.rs` stay concrete: the core calls them directly, with no trait in between.
 3. **Core:** `instance/` and `session/` with `session/choice/`, which turn a prompt into a turn whatever surface it came from. They never use a surface or a review system.
 4. **Adapters:** the surfaces `linear/` and `zulip/`, the review systems `github/`, `gerrit/` and `review/`, and the control socket `control.rs`. One adapter uses another in one direction only: `github/` and `gerrit/` use `review/`, all three reach Linear sessions through `linear::ReviewSessions`, and `linear/` uses no other adapter.
 5. **Composition root:** `main.rs`, `app/` and `cli.rs`, the only modules that may use any other.
