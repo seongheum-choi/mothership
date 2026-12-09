@@ -47,7 +47,7 @@ pub(super) async fn webhook(
     };
     let event = payload["type"].as_str().unwrap_or_default();
     let org = payload["organizationId"].as_str();
-    let pinned = app.linear.surface.pinned_id();
+    let pinned = app.linear.surface.api.pinned_id();
     if !admits(pinned.as_deref(), org) {
         tracing::warn!(
             "refused Linear webhook {event} from organization {} (pinned: {})",
@@ -104,7 +104,7 @@ async fn handle(app: Arc<App>, p: Value) {
             {
                 let (app, sid, issue_id) = (app.clone(), sid.to_string(), issue_id.to_string());
                 tokio::spawn(async move {
-                    if let Err(e) = app.linear.surface.start_issue(&app, &issue_id).await {
+                    if let Err(e) = app.linear.surface.api.start_issue(&issue_id).await {
                         tracing::warn!("[{sid}] moving issue to started failed: {e:#}");
                     }
                 });
@@ -160,7 +160,7 @@ async fn refuse(app: &Arc<App>, sid: &str, action: &str, user: Option<&str>) {
         "This agent only works for its owner, so it ignored that message."
     };
     let content = json!({ "type": "response", "body": body });
-    app.linear.surface.activity(app, sid, content, false).await;
+    app.linear.surface.api.activity(sid, content, false).await;
 }
 
 /// Linear's own `promptContext` (issue, comments, guidance) when present, else a minimal one.

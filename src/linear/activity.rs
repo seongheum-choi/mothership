@@ -2,10 +2,7 @@
 //! session's plan showing a wait for background work.
 
 use super::Linear;
-use crate::{
-    app::App,
-    session::{Outcome, Wait},
-};
+use crate::session::{Outcome, Wait};
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -87,15 +84,15 @@ pub(super) fn plan(wait: &Wait) -> Value {
 impl Linear {
     /// Shows the wait in the session's plan (a technology preview of Linear's), or in an
     /// ephemeral thought when the plan cannot be set.
-    pub(super) async fn show_wait(&self, app: &App, key: &str, wait: &Wait) {
-        if let Err(e) = self.set_plan(app, key, plan(wait)).await {
+    pub(super) async fn show_wait(&self, key: &str, wait: &Wait) {
+        if let Err(e) = self.set_plan(key, plan(wait)).await {
             tracing::warn!("[{key}] plan update failed, posting a thought instead: {e:#}");
-            self.activity(app, key, thought(&wait.note()), true).await;
+            self.api.activity(key, thought(&wait.note()), true).await;
         }
     }
 
-    async fn set_plan(&self, app: &App, key: &str, plan: Value) -> Result<()> {
-        self.update_session(app, key, json!({ "plan": plan })).await
+    async fn set_plan(&self, key: &str, plan: Value) -> Result<()> {
+        self.api.update_session(key, json!({ "plan": plan })).await
     }
 }
 

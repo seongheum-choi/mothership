@@ -34,13 +34,13 @@ impl ReviewSessions {
     /// Posts `content` on session `sid` as a lasting activity.
     pub async fn activity(&self, sid: &str, content: Value) {
         let app = &self.0;
-        app.linear.surface.activity(app, sid, content, false).await;
+        app.linear.surface.api.activity(sid, content, false).await;
     }
 
     /// The issue with key `key`, if Linear knows it.
     pub async fn issue_by_key(&self, key: &str) -> Result<Option<Value>> {
         let app = &self.0;
-        app.linear.surface.issue_by_key(app, key).await
+        app.linear.surface.issue_by_key(key).await
     }
 
     /// Opens a session for a pull request on its issue; the new session's id.

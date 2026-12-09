@@ -25,7 +25,7 @@ impl Linear {
         }
         let branch = match recorded_branch(rec) {
             Some(b) => b.to_string(),
-            None => match self.branch_name(app, &rec.issue_id).await {
+            None => match self.api.branch_name(&rec.issue_id).await {
                 Ok(b) => b,
                 Err(e) => {
                     tracing::warn!("[{key}] branchName lookup failed ({e:#}), using identifier");

@@ -1,14 +1,24 @@
 //! Linear GraphQL with the stored OAuth token, refreshed when it expires, and the agent session
 //! mutations sessions make.
 
-use super::{
-    Linear,
-    pin::{VIEWER_ORGANIZATION, Workspace},
-};
-use crate::{app::App, shared::Tokens};
+use super::pin::{VIEWER_ORGANIZATION, Workspace};
+use crate::{config::LinearConfig, shared::Tokens, store::Store};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+/// Linear's API as this instance's app: its settings, the stored token and the one workspace
+/// it serves.
+pub struct Api {
+    pub(super) cfg: LinearConfig,
+    http: reqwest::Client,
+    /// Where the OAuth tokens are kept.
+    pub(super) store: Arc<Store>,
+    refresh_lock: tokio::sync::Mutex<()>,
+    /// The one workspace this instance serves; `None` until a token has been checked.
+    pub(super) workspace: Mutex<Option<Workspace>>,
+}
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -17,11 +27,11 @@ struct TokenResponse {
 }
 
 /// One GraphQL request with `token`; `None` when Linear rejects the token.
-async fn request(app: &App, token: &str, query: &str, variables: Value) -> Result<Option<Value>> {
+async fn request(api: &Api, token: &str, query: &str, variables: Value) -> Result<Option<Value>> {
     let payload = json!({ "query": query, "variables": variables });
     let send = || {
-        app.http
-            .post(format!("{}/graphql", app.cfg.linear.api_url))
+        api.http
+            .post(format!("{}/graphql", api.cfg.api_url))
             .bearer_auth(token)
             .json(&payload)
             .send()
@@ -51,56 +61,64 @@ async fn request(app: &App, token: &str, query: &str, variables: Value) -> Resul
 }
 
 /// The workspace `token` belongs to, without refreshing it.
-pub(super) async fn workspace_of(app: &App, token: &str) -> Result<Workspace> {
-    let data = request(app, token, VIEWER_ORGANIZATION, json!({}))
-        .await?
-        .context("Linear rejected the token")?;
-    Workspace::from_viewer(&data)
-}
+impl Api {
+    pub fn new(cfg: LinearConfig, http: reqwest::Client, store: Arc<Store>) -> Self {
+        Self {
+            cfg,
+            http,
+            store,
+            refresh_lock: tokio::sync::Mutex::default(),
+            workspace: Mutex::default(),
+        }
+    }
 
-impl Linear {
+    /// The workspace `token` belongs to, without refreshing it.
+    pub(super) async fn workspace_of(&self, token: &str) -> Result<Workspace> {
+        let data = request(self, token, VIEWER_ORGANIZATION, json!({}))
+            .await?
+            .context("Linear rejected the token")?;
+        Workspace::from_viewer(&data)
+    }
+
     /// GraphQL call that refreshes the OAuth token once on an auth failure (tokens expire after 24h).
-    pub(super) async fn graphql(&self, app: &App, query: &str, variables: Value) -> Result<Value> {
-        let token = app.store.read(|s| s.linear.access_token.clone());
-        if let Some(data) = request(app, &token, query, variables.clone()).await? {
+    pub(super) async fn graphql(&self, query: &str, variables: Value) -> Result<Value> {
+        let token = self.store.read(|s| s.linear.access_token.clone());
+        if let Some(data) = request(self, &token, query, variables.clone()).await? {
             return Ok(data);
         }
-        self.refresh(app, &token).await?;
-        let token = app.store.read(|s| s.linear.access_token.clone());
-        request(app, &token, query, variables)
+        self.refresh(&token).await?;
+        let token = self.store.read(|s| s.linear.access_token.clone());
+        request(self, &token, query, variables)
             .await?
             .context("Linear GraphQL: token rejected right after a refresh")
     }
 
     /// Looks up the stored token's workspace and pins it. Errors when it is not the
     /// configured `LINEAR_WORKSPACE`.
-    pub async fn pin_current(&self, app: &App) -> Result<()> {
-        let ws = self.current_workspace(app).await?;
-        self.pin(app, ws)
+    pub async fn pin_current(&self) -> Result<()> {
+        let ws = self.current_workspace().await?;
+        self.pin(ws)
     }
 
     /// The workspace of the stored token, refreshing the token if it has expired.
-    async fn current_workspace(&self, app: &App) -> Result<Workspace> {
-        let data = self.graphql(app, VIEWER_ORGANIZATION, json!({})).await?;
+    async fn current_workspace(&self) -> Result<Workspace> {
+        let data = self.graphql(VIEWER_ORGANIZATION, json!({})).await?;
         Workspace::from_viewer(&data)
     }
 
     /// Refreshes unless another task already replaced `stale`. Linear rotates refresh
     /// tokens, so two concurrent refreshes would invalidate each other.
-    pub(super) async fn refresh(&self, app: &App, stale: &str) -> Result<()> {
+    pub(super) async fn refresh(&self, stale: &str) -> Result<()> {
         let _guard = self.refresh_lock.lock().await;
-        let current = app.store.read(|s| s.linear.clone());
+        let current = self.store.read(|s| s.linear.clone());
         if current.access_token != stale {
             return Ok(());
         }
         let mut tokens = self
-            .token_request(
-                app,
-                &[
-                    ("grant_type", "refresh_token"),
-                    ("refresh_token", &current.refresh_token),
-                ],
-            )
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &current.refresh_token),
+            ])
             .await?;
         if tokens.refresh_token.is_empty() {
             tokens.refresh_token = current.refresh_token; // not rotated this time
@@ -108,26 +126,26 @@ impl Linear {
         // A token from another workspace never reaches the store. When the lookup itself fails,
         // store the pair anyway: Linear has already rotated the refresh token, so dropping the
         // new pair would leave none that works, and a refresh grant cannot change workspace.
-        match workspace_of(app, &tokens.access_token).await {
+        match self.workspace_of(&tokens.access_token).await {
             Ok(ws) => self
-                .pin(app, ws)
+                .pin(ws)
                 .context("refreshed Linear token kept out of the store")?,
             Err(e) => tracing::warn!("workspace lookup after token refresh failed: {e:#}"),
         }
-        app.store.update(|s| s.linear = tokens);
+        self.store.update(|s| s.linear = tokens);
         tracing::info!("Linear token refreshed");
         Ok(())
     }
 
-    pub(super) async fn token_request(&self, app: &App, params: &[(&str, &str)]) -> Result<Tokens> {
+    pub(super) async fn token_request(&self, params: &[(&str, &str)]) -> Result<Tokens> {
         let mut form = vec![
-            ("client_id", app.cfg.linear.client_id.as_str()),
-            ("client_secret", app.cfg.linear.client_secret.as_str()),
+            ("client_id", self.cfg.client_id.as_str()),
+            ("client_secret", self.cfg.client_secret.as_str()),
         ];
         form.extend_from_slice(params);
-        let res = app
+        let res = self
             .http
-            .post(format!("{}/oauth/token", app.cfg.linear.api_url))
+            .post(format!("{}/oauth/token", self.cfg.api_url))
             .form(&form)
             .send()
             .await?;
@@ -146,20 +164,19 @@ impl Linear {
     }
 
     /// Posts an agent activity. Failures are logged, never fatal to the session.
-    pub async fn activity(&self, app: &App, session_id: &str, content: Value, ephemeral: bool) {
+    pub async fn activity(&self, session_id: &str, content: Value, ephemeral: bool) {
         let query = "mutation($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }";
         let input =
             json!({ "agentSessionId": session_id, "content": content, "ephemeral": ephemeral });
-        if let Err(e) = self.graphql(app, query, json!({ "input": input })).await {
+        if let Err(e) = self.graphql(query, json!({ "input": input })).await {
             tracing::warn!("[{session_id}] activity failed: {e:#}");
         }
     }
 
     /// Updates agent session `id` with `input`, an `AgentSessionUpdateInput`.
-    pub(super) async fn update_session(&self, app: &App, id: &str, input: Value) -> Result<()> {
+    pub(super) async fn update_session(&self, id: &str, input: Value) -> Result<()> {
         let data = self
             .graphql(
-                app,
                 "mutation($id: String!, $input: AgentSessionUpdateInput!) { \
                  agentSessionUpdate(id: $id, input: $input) { success } }",
                 json!({ "id": id, "input": input }),

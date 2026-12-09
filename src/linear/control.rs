@@ -12,7 +12,7 @@ impl Linear {
     /// Each agent session of `issue`, newest first: its Linear status, what mothership runs for
     /// it, and its last report.
     pub async fn session_status(&self, app: &Arc<App>, issue: &str) -> Result<String> {
-        let found = self.issue_sessions(app, issue).await?;
+        let found = self.api.issue_sessions(issue).await?;
         let mut out = format!(
             "{} {}: {} agent session(s), newest first\n",
             found.issue["identifier"].as_str().unwrap_or(issue),
@@ -31,7 +31,7 @@ impl Linear {
                 session["status"].as_str().unwrap_or("unknown"),
                 session["createdAt"].as_str().unwrap_or("unknown"),
             );
-            match self.last_report(app, sid).await? {
+            match self.api.last_report(sid).await? {
                 Some(report) => {
                     let _ = writeln!(out, "  last {} at {}:", report.kind, report.at);
                     for line in report.body.lines() {
@@ -57,7 +57,7 @@ impl Linear {
         if body.trim().is_empty() {
             bail!("the reply is empty; nothing was sent");
         }
-        let found = self.issue_sessions(app, issue).await?;
+        let found = self.api.issue_sessions(issue).await?;
         let (session, rec) = found
             .sessions
             .iter()
@@ -78,7 +78,7 @@ impl Linear {
         // Held until the id is recorded, so the webhook Linear may send for the comment
         // finds it and does not run the reply a second time.
         let mut posted = self.posted_replies.lock().await;
-        let comment = self.reply_in_thread(app, issue_id, root, body).await?;
+        let comment = self.api.reply_in_thread(issue_id, root, body).await?;
         posted.insert(comment.clone());
         drop(posted);
         tracing::info!("[{sid}] reply {comment} from the CLI");

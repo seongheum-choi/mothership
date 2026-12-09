@@ -1,18 +1,16 @@
 //! The issue queries and mutations sessions make: what routing looks at, the branch name, and
 //! moving the issue to a started state.
 
-use super::Linear;
-use crate::app::App;
+use super::api::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-impl Linear {
+impl Api {
     /// The issue's description, project, team and labels: what repository routing looks at.
     /// Webhook payloads carry none of the last three.
-    pub(super) async fn issue_routing(&self, app: &App, issue_id: &str) -> Result<Value> {
+    pub(super) async fn issue_routing(&self, issue_id: &str) -> Result<Value> {
         let data = self
             .graphql(
-                app,
                 "query($id: String!) { issue(id: $id) { description \
                  project { id name slugId } team { id key name } \
                  labels { nodes { id name } } } }",
@@ -23,10 +21,9 @@ impl Linear {
     }
 
     /// Linear's suggested git branch name for the issue ("Copy git branch name").
-    pub(super) async fn branch_name(&self, app: &App, issue_id: &str) -> Result<String> {
+    pub(super) async fn branch_name(&self, issue_id: &str) -> Result<String> {
         let data = self
             .graphql(
-                app,
                 "query($id: String!) { issue(id: $id) { branchName } }",
                 json!({ "id": issue_id }),
             )
@@ -38,10 +35,9 @@ impl Linear {
     }
 
     /// Moves a not-yet-started issue to its team's first `started` state.
-    pub(super) async fn start_issue(&self, app: &App, issue_id: &str) -> Result<()> {
+    pub(super) async fn start_issue(&self, issue_id: &str) -> Result<()> {
         let data = self
             .graphql(
-                app,
                 "query($id: String!) { issue(id: $id) { state { type } \
                  team { states(filter: { type: { eq: \"started\" } }) { nodes { id type position } } } } }",
                 json!({ "id": issue_id }),
@@ -52,7 +48,6 @@ impl Linear {
         };
         let data = self
             .graphql(
-                app,
                 "mutation($id: String!, $stateId: String!) { \
                  issueUpdate(id: $id, input: { stateId: $stateId }) { success } }",
                 json!({ "id": issue_id, "stateId": state_id }),

@@ -1,8 +1,7 @@
 //! The one Linear workspace an instance serves: which workspace a token belongs to, and which
 //! tokens and webhooks are let in once it is pinned.
 
-use super::Linear;
-use crate::app::App;
+use super::api::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
@@ -45,12 +44,12 @@ impl std::fmt::Display for Workspace {
     }
 }
 
-impl Linear {
+impl Api {
     /// Pins `ws` unless `LINEAR_WORKSPACE` names another one, or a different workspace is
     /// already pinned: an instance never switches workspaces while running.
-    pub(super) fn pin(&self, app: &App, ws: Workspace) -> Result<()> {
+    pub(super) fn pin(&self, ws: Workspace) -> Result<()> {
         let mut pinned = self.workspace.lock().expect("workspace lock poisoned");
-        check_pin(app.cfg.linear.workspace.as_deref(), pinned.as_ref(), &ws)?;
+        check_pin(self.cfg.workspace.as_deref(), pinned.as_ref(), &ws)?;
         if pinned.is_none() {
             tracing::info!("Linear workspace: {ws}");
         }
