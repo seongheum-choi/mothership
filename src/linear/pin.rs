@@ -1,9 +1,9 @@
 //! The one Linear workspace an instance serves: which workspace a token belongs to, and which
 //! tokens and webhooks are let in once it is pinned.
 
-use super::api::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+use std::sync::Mutex;
 
 /// The workspace (Linear organization) an OAuth token belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,12 +44,26 @@ impl std::fmt::Display for Workspace {
     }
 }
 
-impl Api {
+/// The one workspace an instance serves, `None` until a token has been checked, and the one
+/// `LINEAR_WORKSPACE` requires.
+pub(super) struct Pin {
+    required: Option<String>,
+    pinned: Mutex<Option<Workspace>>,
+}
+
+impl Pin {
+    pub(super) fn new(required: Option<String>) -> Self {
+        Self {
+            required,
+            pinned: Mutex::default(),
+        }
+    }
+
     /// Pins `ws` unless `LINEAR_WORKSPACE` names another one, or a different workspace is
     /// already pinned: an instance never switches workspaces while running.
     pub(super) fn pin(&self, ws: Workspace) -> Result<()> {
-        let mut pinned = self.workspace.lock().expect("workspace lock poisoned");
-        check_pin(self.cfg.workspace.as_deref(), pinned.as_ref(), &ws)?;
+        let mut pinned = self.pinned.lock().expect("workspace lock poisoned");
+        check_pin(self.required.as_deref(), pinned.as_ref(), &ws)?;
         if pinned.is_none() {
             tracing::info!("Linear workspace: {ws}");
         }
@@ -57,8 +71,8 @@ impl Api {
         Ok(())
     }
 
-    pub(super) fn pinned_id(&self) -> Option<String> {
-        self.workspace
+    pub(super) fn id(&self) -> Option<String> {
+        self.pinned
             .lock()
             .expect("workspace lock poisoned")
             .as_ref()

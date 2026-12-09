@@ -45,49 +45,51 @@ impl Linear {
         }
         Ok(out)
     }
+}
 
-    /// Posts `body` under the root comment of `issue`'s newest session of this instance and
-    /// runs it as that session's next turn, as a reply in the thread would. With `dry_run`,
-    /// only says where it would go.
-    pub async fn session_reply(
-        &self,
-        linear: &Arc<Registry<Linear>>,
-        issue: &str,
-        body: &str,
-        dry_run: bool,
-    ) -> Result<String> {
-        if body.trim().is_empty() {
-            bail!("the reply is empty; nothing was sent");
-        }
-        let found = self.api.issue_sessions(issue).await?;
-        let (session, rec) = found
-            .sessions
-            .iter()
-            .find_map(|session| {
-                let sid = session["id"].as_str()?;
-                let rec = self.api.store.session(sid)?;
-                Some((session, rec))
-            })
-            .with_context(|| format!("{issue} has no agent session of this instance"))?;
-        let sid = session["id"].as_str().unwrap_or_default();
-        let root = root_comment(session)
-            .with_context(|| format!("session {sid} has no root comment to reply under"))?;
-        let target = format!("session {sid} on {}, under comment {root}", rec.identifier);
-        if dry_run {
-            return Ok(format!("would reply in {target}; nothing was sent\n"));
-        }
-        let issue_id = found.issue["id"].as_str().unwrap_or(&rec.issue_id);
-        // Held until the id is recorded, so the webhook Linear may send for the comment
-        // finds it and does not run the reply a second time.
-        let mut posted = self.posted_replies.lock().await;
-        let comment = self.api.reply_in_thread(issue_id, root, body).await?;
-        posted.insert(comment.clone());
-        drop(posted);
-        tracing::info!("[{sid}] reply {comment} from the CLI");
-        start_turn(linear, sid, &issue_of(&rec), body.to_string(), Some(body)).await;
-        Ok(format!("replied in {target} (comment {comment})\n"))
+/// Posts `body` under the root comment of `issue`'s newest session of this instance and
+/// runs it as that session's next turn, as a reply in the thread would. With `dry_run`,
+/// only says where it would go.
+pub async fn session_reply(
+    linear: &Arc<Registry<Linear>>,
+    issue: &str,
+    body: &str,
+    dry_run: bool,
+) -> Result<String> {
+    let surface = &linear.surface;
+    if body.trim().is_empty() {
+        bail!("the reply is empty; nothing was sent");
     }
+    let found = surface.api.issue_sessions(issue).await?;
+    let (session, rec) = found
+        .sessions
+        .iter()
+        .find_map(|session| {
+            let sid = session["id"].as_str()?;
+            let rec = surface.api.store.session(sid)?;
+            Some((session, rec))
+        })
+        .with_context(|| format!("{issue} has no agent session of this instance"))?;
+    let sid = session["id"].as_str().unwrap_or_default();
+    let root = root_comment(session)
+        .with_context(|| format!("session {sid} has no root comment to reply under"))?;
+    let target = format!("session {sid} on {}, under comment {root}", rec.identifier);
+    if dry_run {
+        return Ok(format!("would reply in {target}; nothing was sent\n"));
+    }
+    let issue_id = found.issue["id"].as_str().unwrap_or(&rec.issue_id);
+    // Held until the id is recorded, so the webhook Linear may send for the comment
+    // finds it and does not run the reply a second time.
+    let mut posted = surface.posted_replies.lock().await;
+    let comment = surface.api.reply_in_thread(issue_id, root, body).await?;
+    posted.insert(comment.clone());
+    drop(posted);
+    tracing::info!("[{sid}] reply {comment} from the CLI");
+    start_turn(linear, sid, &issue_of(&rec), body.to_string(), Some(body)).await;
+    Ok(format!("replied in {target} (comment {comment})\n"))
+}
 
+impl Linear {
     /// Whether a `prompted` webhook is for a reply this instance posted itself and already
     /// runs. Forgets the reply, since Linear sends one webhook per comment.
     pub(super) async fn posted_here(&self, p: &Value) -> bool {

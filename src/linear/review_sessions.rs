@@ -45,6 +45,6 @@ impl ReviewSessions {
     /// Opens a session for a pull request on its issue; the new session's id.
     pub async fn open_for_pull_request(&self, opening: Opening<'_>) -> Result<String> {
         let linear = &self.0;
-        linear.surface.open_for_pull_request(linear, opening).await
+        super::create::open_for_pull_request(linear, opening).await
     }
 }

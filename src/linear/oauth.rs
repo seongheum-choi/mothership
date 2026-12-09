@@ -68,7 +68,7 @@ pub(super) async fn callback(
             );
         }
     };
-    if let Err(e) = api.pin(ws) {
+    if let Err(e) = api.workspace.pin(ws) {
         // The details name workspaces, so they stay in the log, not the public response.
         tracing::warn!("refused Linear install: {e:#}");
         return (
