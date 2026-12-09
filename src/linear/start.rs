@@ -42,10 +42,13 @@ pub(super) async fn start_turn(
     let keep = opening || directives.is_ok();
     let ready = match directives.map_err(Blocked::Stuck) {
         Ok(()) => match linear
-            .choose_repo(app, sid, issue, request, &mut lookup)
+            .choose_repo(&app.repos(), sid, issue, request, &mut lookup)
             .await
         {
-            Ok(()) => linear.choose_mode(app, sid, &mut lookup).await,
+            Ok(()) => {
+                let modes = crate::modes::dir(&app.cfg.home);
+                linear.choose_mode(&modes, sid, &mut lookup).await
+            }
             blocked => blocked,
         },
         blocked => blocked,

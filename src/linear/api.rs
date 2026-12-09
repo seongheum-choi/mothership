@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 /// Linear's API as this instance's app: its settings, the stored token and the one workspace
 /// it serves.
 pub struct Api {
-    pub(super) cfg: LinearConfig,
+    pub cfg: LinearConfig,
     /// `<BASE_URL>/callback`, where Linear sends the installer back with a code.
     pub(super) redirect_uri: String,
     pub(super) http: reqwest::Client,

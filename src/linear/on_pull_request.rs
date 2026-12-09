@@ -7,6 +7,7 @@ use super::{ReviewSessions, create::pull_request_rec, start::start_turn, webhook
 use crate::{
     app::App,
     sessions::{self, Found},
+    store::Store,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -29,7 +30,7 @@ pub(super) async fn open(app: &Arc<App>, sid: &str, p: &Value) {
     };
     let found = match found {
         Ok(found) => found,
-        Err(reason) => return unhandled(app, sid, &reason).await,
+        Err(reason) => return unhandled(&app.linear.surface.api, sid, &reason).await,
     };
     let (url, branch) = (found.pull_request.url.clone(), found.branch.clone());
     let identifier = found.issue["identifier"].as_str().unwrap_or_default();
@@ -73,7 +74,7 @@ pub(super) async fn open(app: &Arc<App>, sid: &str, p: &Value) {
         }
     };
     if let Some(reason) = refused {
-        return unhandled(app, sid, &reason).await;
+        return unhandled(&app.linear.surface.api, sid, &reason).await;
     }
     tracing::info!("[{sid}] linear created on {url}: issue {identifier}, head {branch}");
     let prompt = format!(
@@ -86,8 +87,8 @@ pub(super) async fn open(app: &Arc<App>, sid: &str, p: &Value) {
 
 /// The issue a session without one in its webhook was recorded on, with the fields
 /// [`start_turn`] reads.
-pub(super) fn recorded_issue(app: &App, sid: &str) -> Option<Value> {
-    app.store.read(|s| {
+pub(super) fn recorded_issue(store: &Store, sid: &str) -> Option<Value> {
+    store.read(|s| {
         let rec = s.sessions.get(sid).filter(|r| !r.issue_id.is_empty())?;
         Some(json!({
             "id": rec.issue_id,
