@@ -12,49 +12,52 @@ use std::collections::BTreeMap;
 /// Zulip rejects longer messages (limit 10000).
 const MAX_REPLY: usize = 9_500;
 
-fn place(zulip: &Zulip, key: &str) -> Result<Place> {
-    let rec = zulip.store.session(key).context("unknown conversation")?;
-    let repos = zulip.live.repos();
-    let workspace = zulip.workspaces.join(file_name(key));
-    std::fs::create_dir_all(&workspace)?;
-    let system_prompt = format!(
-        "You are {agent}, answering in a Zulip conversation ({location}). Every message you \
-         receive is addressed to you, as an @mention or a direct message, and starts with who \
-         sent it. Topic messages you have not seen yet arrive in a <zulip_topic_context> block \
-         as background, not as separate requests.\n\n\
-         Your working directory is scratch space for this conversation, not a repository. \
-         These repositories are open to you read-only:\n{repos}\n\
-         Do not change code from here. When a request needs code \
-         changes, create a Linear issue with clear acceptance criteria and delegate it to \
-         yourself (the Linear user the Linear MCP is authenticated as); that starts an issue \
-         session that does the work.\n\n\
-         Your final reply is posted to Zulip as written, so keep it short. Zulip renders \
-         Markdown links, bold, tables and fenced code blocks (give them a language). Do not use \
-         headings; put a bold line on its own instead. Mention people as @**Full Name**.",
-        agent = zulip.agent_name,
-        location = rec.title,
-        repos = repo_list(&repos),
-    );
-    let read_only: Vec<String> = repos
-        .iter()
-        .map(|r| format!("Edit(/{}/**)", r.path.display()))
-        .collect();
-    Ok(Place {
-        rec,
-        surface: "zulip",
-        cwd: workspace,
-        system_prompt,
-        readable: repos.iter().map(|r| r.path.clone()).collect(),
-        deny: read_only,
-        mcp_configs: Vec::new(),
-        commands: BTreeMap::new(),
-        sandbox_image: None,
-        sandbox_limits: Ok(crate::shared::limits::Limits::default()),
-        git: None,
-        permission_mode: zulip.permission_mode.clone(),
-        mode: None,
-        repo: None,
-    })
+impl Zulip {
+    /// The `Place` of conversation `key`'s next turn.
+    fn turn_place(&self, key: &str) -> Result<Place> {
+        let rec = self.store.session(key).context("unknown conversation")?;
+        let repos = self.live.repos();
+        let workspace = self.workspaces.join(file_name(key));
+        std::fs::create_dir_all(&workspace)?;
+        let system_prompt = format!(
+            "You are {agent}, answering in a Zulip conversation ({location}). Every message you \
+             receive is addressed to you, as an @mention or a direct message, and starts with who \
+             sent it. Topic messages you have not seen yet arrive in a <zulip_topic_context> block \
+             as background, not as separate requests.\n\n\
+             Your working directory is scratch space for this conversation, not a repository. \
+             These repositories are open to you read-only:\n{repos}\n\
+             Do not change code from here. When a request needs code \
+             changes, create a Linear issue with clear acceptance criteria and delegate it to \
+             yourself (the Linear user the Linear MCP is authenticated as); that starts an issue \
+             session that does the work.\n\n\
+             Your final reply is posted to Zulip as written, so keep it short. Zulip renders \
+             Markdown links, bold, tables and fenced code blocks (give them a language). Do not use \
+             headings; put a bold line on its own instead. Mention people as @**Full Name**.",
+            agent = self.agent_name,
+            location = rec.title,
+            repos = repo_list(&repos),
+        );
+        let read_only: Vec<String> = repos
+            .iter()
+            .map(|r| format!("Edit(/{}/**)", r.path.display()))
+            .collect();
+        Ok(Place {
+            rec,
+            surface: "zulip",
+            cwd: workspace,
+            system_prompt,
+            readable: repos.iter().map(|r| r.path.clone()).collect(),
+            deny: read_only,
+            mcp_configs: Vec::new(),
+            commands: BTreeMap::new(),
+            sandbox_image: None,
+            sandbox_limits: Ok(crate::shared::limits::Limits::default()),
+            git: None,
+            permission_mode: self.permission_mode.clone(),
+            mode: None,
+            repo: None,
+        })
+    }
 }
 
 /// One line per repository for the chat system prompt.
@@ -80,7 +83,7 @@ impl Surface for Zulip {
     type Ticket = Ticket;
 
     fn place(&self, key: &str) -> impl Future<Output = Result<Place>> + Send {
-        std::future::ready(place(self, key))
+        std::future::ready(self.turn_place(key))
     }
 
     /// Chat shows only the answer; the :eyes: reaction already says it is being worked on.

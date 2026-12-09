@@ -1,7 +1,7 @@
 //! What the service log says about each turn: what it runs and how it ended, so a session's
 //! history reads from the log without the surface it reported to.
 
-use super::{Outcome, Surface, turn::Turn};
+use super::{Outcome, Surface, Turn};
 use crate::agent::Launch;
 use std::time::Duration;
 
@@ -69,7 +69,7 @@ impl<S: Surface> Turn<'_, S> {
                 note.as_ref().map_or_default(|n| format!(": {n}"))
             ),
         }
-        self.reg.surface.finish(key, tickets, outcome).await;
+        self.surface.finish(key, tickets, outcome).await;
     }
 }
 

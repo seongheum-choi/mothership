@@ -1,7 +1,7 @@
 //! One conversation's worker: runs agent turns back to back and feeds prompts that arrive
 //! mid-turn into the running agent.
 
-use super::{Msg, Outcome, Registry, Surface, Update, process::Ended, relay::ProgressTail};
+use super::{Msg, Outcome, Registry, Surface, Turn, Update, process::Ended, relay::ProgressTail};
 use crate::{
     agent::{Launch, limit},
     host,
@@ -12,62 +12,60 @@ use anyhow::Result;
 use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 
-pub(super) async fn worker<S: Surface>(
-    reg: Arc<Registry<S>>,
-    key: String,
-    mut rx: mpsc::UnboundedReceiver<Msg<S::Ticket>>,
-) {
-    let mut queued: Vec<(String, S::Ticket)> = Vec::new();
-    loop {
-        if queued.is_empty() {
-            let msg = {
-                let mut live = reg.live();
-                if let Ok(msg) = rx.try_recv() {
-                    msg
-                } else {
-                    live.remove(&key);
-                    reg.activity_map().remove(&key);
-                    return;
-                }
-            };
-            match msg {
-                Msg::Prompt { text, ticket } => queued.push((text, ticket)),
-                Msg::Stop(note) => {
-                    reg.surface
-                        .finish(&key, Vec::new(), Outcome::Stopped(note))
-                        .await;
-                    continue;
+impl<S: Surface> Registry<S> {
+    /// Runs `key`'s turns, one after another, until no prompt is left.
+    pub(super) async fn work(
+        self: Arc<Self>,
+        key: String,
+        mut rx: mpsc::UnboundedReceiver<Msg<S::Ticket>>,
+    ) {
+        let reg = self;
+        let mut queued: Vec<(String, S::Ticket)> = Vec::new();
+        loop {
+            if queued.is_empty() {
+                let msg = {
+                    let mut live = reg.live();
+                    if let Ok(msg) = rx.try_recv() {
+                        msg
+                    } else {
+                        live.remove(&key);
+                        reg.activity.map().remove(&key);
+                        return;
+                    }
+                };
+                match msg {
+                    Msg::Prompt { text, ticket } => queued.push((text, ticket)),
+                    Msg::Stop(note) => {
+                        reg.surface
+                            .finish(&key, Vec::new(), Outcome::Stopped(note))
+                            .await;
+                        continue;
+                    }
                 }
             }
-        }
-        let texts: Vec<&str> = queued.iter().map(|(text, _)| text.as_str()).collect();
-        let text = texts.join("\n\n");
-        if reg.held(&key, &text) {
-            queued.clear();
-            continue;
-        }
-        let mut tickets: Vec<S::Ticket> = std::mem::take(&mut queued)
-            .into_iter()
-            .map(|(_, ticket)| ticket)
-            .collect();
-        let turn = Turn {
-            instance: &reg.instance,
-            reg: &reg,
-            key: &key,
-            started: Instant::now(),
-        };
-        if let Err(e) = turn.run(&text, &mut tickets, &mut rx, &mut queued).await {
-            turn.finish(tickets, Outcome::Failed(format!("{e:#}")))
-                .await;
+            let texts: Vec<&str> = queued.iter().map(|(text, _)| text.as_str()).collect();
+            let text = texts.join("\n\n");
+            if reg.held(&key, &text) {
+                queued.clear();
+                continue;
+            }
+            let mut tickets: Vec<S::Ticket> = std::mem::take(&mut queued)
+                .into_iter()
+                .map(|(_, ticket)| ticket)
+                .collect();
+            let turn = Turn {
+                surface: &reg.surface,
+                instance: &reg.instance,
+                activities: &reg.activity,
+                key: &key,
+                started: Instant::now(),
+            };
+            if let Err(e) = turn.run(&text, &mut tickets, &mut rx, &mut queued).await {
+                turn.finish(tickets, Outcome::Failed(format!("{e:#}")))
+                    .await;
+            }
         }
     }
-}
-
-pub(super) struct Turn<'a, S: Surface> {
-    pub(super) instance: &'a Instance,
-    pub(super) reg: &'a Registry<S>,
-    pub(super) key: &'a str,
-    pub(super) started: Instant,
 }
 
 impl<S: Surface> Turn<'_, S> {
@@ -79,8 +77,8 @@ impl<S: Surface> Turn<'_, S> {
         rx: &mut mpsc::UnboundedReceiver<Msg<S::Ticket>>,
         queued: &mut Vec<(String, S::Ticket)>,
     ) -> Result<()> {
-        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
-        self.reg.started(key);
+        let (instance, surface, key) = (self.instance, &self.surface, self.key);
+        self.activities.started(key);
         surface.update(key, Update::Working).await;
         let mut launch = self.launch().await?;
         let _workspace = match instance.lock_workspace(&launch.cwd).await {
@@ -96,7 +94,7 @@ impl<S: Surface> Turn<'_, S> {
             .cwd
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
-        self.reg.note(key, |a| a.workspace = workspace);
+        self.activities.note(key, |a| a.workspace = workspace);
         self.log_start(&launch);
         if let Some(text) = launch.note.take() {
             surface.update(key, Update::thought(text)).await;
@@ -116,7 +114,7 @@ impl<S: Surface> Turn<'_, S> {
 
     /// The surface's place for the next turn, with what every agent gets.
     async fn launch(&self) -> Result<Launch> {
-        let place = self.reg.surface.place(self.key).await?;
+        let place = self.surface.place(self.key).await?;
         place.launch(self.instance, self.key)
     }
 
@@ -131,7 +129,7 @@ impl<S: Surface> Turn<'_, S> {
         queued: &mut Vec<(String, S::Ticket)>,
         progress: &mut ProgressTail,
     ) -> Result<()> {
-        let (instance, surface, key) = (self.instance, &self.reg.surface, self.key);
+        let (instance, surface, key) = (self.instance, &self.surface, self.key);
         let retry = (launch.runner == Runner::Claude).then(|| launch.clone());
         let mut prompt = prompt.to_string();
         let ended = self

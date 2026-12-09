@@ -18,9 +18,9 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
 };
 use tokio::sync::mpsc;
-use turn::worker;
 
 pub use background::Wait;
 pub use place::Place;
@@ -106,6 +106,47 @@ pub enum Outcome {
     Stopped(Option<String>),
 }
 
+/// What `/status` shows of each running turn, by session key.
+#[derive(Default)]
+struct Activities(Mutex<HashMap<String, Activity>>);
+
+impl Activities {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Activity>> {
+        self.0.lock().expect("activity lock poisoned")
+    }
+
+    /// Starts showing `key`'s new turn.
+    fn started(&self, key: &str) {
+        let now = crate::store::now_secs();
+        let activity = Activity {
+            workspace: None,
+            started: now,
+            last_event: now,
+            background: 0,
+            waiting: false,
+        };
+        self.map().insert(key.to_string(), activity);
+    }
+
+    /// Changes what is shown about `key`'s running turn.
+    fn note(&self, key: &str, change: impl FnOnce(&mut Activity)) {
+        if let Some(activity) = self.map().get_mut(key) {
+            change(activity);
+        }
+    }
+}
+
+/// One turn of a conversation, and all it reaches: its surface, the instance, and what
+/// `/status` shows of it. Its steps are in `turn.rs`, `process.rs`, `background.rs` and
+/// `log.rs`.
+struct Turn<'a, S: Surface> {
+    surface: &'a S,
+    instance: &'a Instance,
+    activities: &'a Activities,
+    key: &'a str,
+    started: Instant,
+}
+
 pub enum Msg<T> {
     Prompt { text: String, ticket: T },
     Stop(Option<String>),
@@ -117,7 +158,7 @@ pub struct Registry<S: Surface> {
     /// What its turns get of the instance.
     instance: Arc<Instance>,
     live: Mutex<HashMap<String, mpsc::UnboundedSender<Msg<S::Ticket>>>>,
-    activity: Mutex<HashMap<String, Activity>>,
+    activity: Activities,
 }
 
 impl<S: Surface> Registry<S> {
@@ -126,7 +167,7 @@ impl<S: Surface> Registry<S> {
             surface,
             instance,
             live: Mutex::default(),
-            activity: Mutex::default(),
+            activity: Activities::default(),
         }
     }
 
@@ -138,10 +179,6 @@ impl<S: Surface> Registry<S> {
     /// The conversations with a worker, and the sender to each.
     fn live(&self) -> MutexGuard<'_, HashMap<String, mpsc::UnboundedSender<Msg<S::Ticket>>>> {
         self.live.lock().expect("live lock poisoned")
-    }
-
-    fn activity_map(&self) -> MutexGuard<'_, HashMap<String, Activity>> {
-        self.activity.lock().expect("activity lock poisoned")
     }
 
     /// Hands `text` to the conversation's worker, starting one if it is idle.
@@ -165,7 +202,7 @@ impl<S: Surface> Registry<S> {
         let (tx, rx) = mpsc::unbounded_channel();
         let _ = tx.send(msg);
         live.insert(key.to_string(), tx);
-        tokio::spawn(worker(self.clone(), key.to_string(), rx));
+        tokio::spawn(Arc::clone(self).work(key.to_string(), rx));
     }
 
     /// Stops the running turn, reporting `Outcome::Stopped(note)`. Returns false when nothing
@@ -204,28 +241,6 @@ impl<S: Surface> Registry<S> {
         true
     }
 
-    /// Starts showing `key`'s new turn in `/status`.
-    fn started(&self, key: &str) {
-        let now = crate::store::now_secs();
-        let activity = Activity {
-            workspace: None,
-            started: now,
-            last_event: now,
-            background: 0,
-            waiting: false,
-        };
-        let mut map = self.activity_map();
-        map.insert(key.to_string(), activity);
-    }
-
-    /// Changes what `/status` shows about `key`'s running turn.
-    fn note(&self, key: &str, change: impl FnOnce(&mut Activity)) {
-        let mut map = self.activity_map();
-        if let Some(activity) = map.get_mut(key) {
-            change(activity);
-        }
-    }
-
     /// Whether a worker runs for `key`: a turn, or prompts about to start one.
     pub fn running(&self, key: &str) -> bool {
         self.live().contains_key(key)
@@ -233,13 +248,11 @@ impl<S: Surface> Registry<S> {
 
     /// `key`'s running turn, as `/status` would show it.
     pub fn activity(&self, key: &str) -> Option<Activity> {
-        let map = self.activity_map();
-        map.get(key).cloned()
+        self.activity.map().get(key).cloned()
     }
 
     /// The running turns, for `/status`.
     pub fn activities(&self) -> Vec<Activity> {
-        let map = self.activity_map();
-        map.values().cloned().collect()
+        self.activity.map().values().cloned().collect()
     }
 }

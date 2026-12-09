@@ -1,14 +1,24 @@
 //! The HTTP router, and the state each surface's routes get of the instance.
 
-use super::{App, status};
-use axum::{Router, routing::get};
+use super::App;
+use axum::{
+    Router,
+    extract::{ConnectInfo, State},
+    http::HeaderMap,
+    routing::get,
+};
 use std::sync::Arc;
 
 impl App {
     pub fn router(self: &Arc<Self>) -> Router {
         let mut router =
             Router::new()
-                .route("/status", get(status::status))
+                .route(
+                    "/status",
+                    get(|State(app): State<Arc<Self>>, ConnectInfo(peer), headers: HeaderMap| async move {
+                        app.status(peer, &headers)
+                    }),
+                )
                 .merge(crate::linear::routes(crate::linear::Hook {
                     linear: Arc::clone(&self.linear),
                     find_pull_request: self.find_pull_request(),

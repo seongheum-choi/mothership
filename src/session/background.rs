@@ -6,7 +6,7 @@
 //! still running ten minutes in and exits, so input stays open past an answer while any task
 //! runs, up to a limit.
 
-use super::{Surface, Update, turn::Turn};
+use super::{Surface, Turn, Update};
 use crate::agent::Agent;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -144,9 +144,9 @@ impl<S: Surface> Turn<'_, S> {
             tracing::info!("[{}] {note}", self.key);
         }
         let waiting = matches!(wait, Wait::Started { .. });
-        self.reg.note(self.key, |a| a.waiting = waiting);
+        self.activities.note(self.key, |a| a.waiting = waiting);
         let update = Update::Waiting(wait);
-        self.reg.surface.update(self.key, update).await;
+        self.surface.update(self.key, update).await;
     }
 }
 
