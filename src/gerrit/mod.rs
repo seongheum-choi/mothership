@@ -50,7 +50,7 @@ impl Gerrit {
             budget: Mutex::default(),
         };
         if cfg.webhook_token.is_some() {
-            gerrit.set_repos(cfg, repos);
+            gerrit.set_repos(&cfg.url, repos);
         }
         Ok(gerrit)
     }
@@ -60,13 +60,11 @@ impl Gerrit {
     }
 
     /// Finds the projects again for a reloaded repository list.
-    pub fn set_repos(&self, cfg: &GerritConfig, repos: &[Repo]) {
-        let projects = Projects::resolve(repos, &cfg.url);
+    /// `url` is `GERRIT_URL`.
+    pub fn set_repos(&self, url: &str, repos: &[Repo]) {
+        let projects = Projects::resolve(repos, url);
         if projects.is_empty() {
-            tracing::warn!(
-                "gerrit feedback: no repository has an origin on {}",
-                cfg.url
-            );
+            tracing::warn!("gerrit feedback: no repository has an origin on {url}");
         } else {
             tracing::info!("gerrit feedback accepted for {}", projects.list());
         }

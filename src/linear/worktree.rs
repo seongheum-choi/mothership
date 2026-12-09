@@ -31,13 +31,12 @@ impl Linear {
         };
         let cfg = &self.settings;
         let dir = issue_dir(&cfg.worktrees_dir, &dir_name(rec), &repo.path, &repo.name).await;
-        let git_env = crate::config::git_credentials::git_env(cfg.gerrit.as_ref());
         let workspace =
-            worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &git_env).await?;
+            worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &cfg.git_env).await?;
         let mise = crate::host::MiseInstall::of(
             &cfg.home,
             &cfg.mise_bin,
-            cfg.gerrit.as_ref(),
+            cfg.git_env.clone(),
             &self.api.store,
             repo,
         );
