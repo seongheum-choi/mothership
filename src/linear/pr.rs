@@ -98,7 +98,7 @@ impl Linear {
     /// Remembers the pull requests and changes in the running turn's interim text of session
     /// `key`.
     pub(super) fn note_pull_requests(&self, key: &str, text: &str) {
-        let found = pull_requests(text, self.settings.gerrit.as_ref().map(|g| g.url.as_str()));
+        let found = pull_requests(text, self.settings.gerrit_url.as_deref());
         if found.is_empty() {
             return;
         }

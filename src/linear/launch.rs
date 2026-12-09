@@ -3,7 +3,7 @@
 
 use super::Linear;
 use crate::{
-    config::{Config, GerritConfig},
+    config::{Config, git_credentials},
     modes,
     session::Place,
     shared::ReviewBackend,
@@ -24,9 +24,10 @@ pub struct Settings {
     pub worktrees_dir: PathBuf,
     /// `MISE_BIN`, for the `mise_install` a new worktree starts.
     pub mise_bin: String,
-    /// Gerrit's settings, when it is on: its URL for change links and the credentials a
-    /// worktree fetches with.
-    pub gerrit: Option<GerritConfig>,
+    /// `GERRIT_URL`, when Gerrit is on, for change links.
+    pub gerrit_url: Option<String>,
+    /// The environment a worktree's fetch runs with: Gerrit's credentials, when it is on.
+    pub git_env: Vec<(String, String)>,
     /// The reply wrappers' directories, which the agent must be able to read.
     pub bin_dirs: Vec<PathBuf>,
 }
@@ -42,7 +43,8 @@ impl Settings {
             host_runs: cfg.agent.host_sandbox.is_some(),
             worktrees_dir: cfg.worktrees_dir.clone(),
             mise_bin: cfg.agent.mise_bin.clone(),
-            gerrit: cfg.gerrit.clone(),
+            gerrit_url: cfg.gerrit.as_ref().map(|g| g.url.clone()),
+            git_env: git_credentials::git_env(cfg.gerrit.as_ref()),
             bin_dirs,
         }
     }

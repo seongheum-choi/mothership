@@ -145,13 +145,17 @@ fn on_repos(
     gerrit: Option<Arc<Gerrit>>,
 ) -> crate::instance::OnRepos {
     // Only a Gerrit that hears reviews keeps projects.
-    let gerrit = gerrit.zip(cfg.gerrit.clone().filter(|c| c.webhook_token.is_some()));
+    let gerrit = gerrit.zip(
+        (cfg.gerrit.as_ref())
+            .filter(|c| c.webhook_token.is_some())
+            .map(|c| c.url.clone()),
+    );
     Box::new(move |repos| {
         if let Some(github) = &github {
             github.set_repos(repos);
         }
-        if let Some((gerrit, cfg)) = &gerrit {
-            gerrit.set_repos(cfg, repos);
+        if let Some((gerrit, url)) = &gerrit {
+            gerrit.set_repos(url, repos);
         }
     })
 }

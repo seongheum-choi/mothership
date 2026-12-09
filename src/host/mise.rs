@@ -14,7 +14,6 @@ use super::{
     upstream::Upstream,
 };
 use crate::{
-    config::GerritConfig,
     repos::Repo,
     store::{Store, remove_if_present, write_private},
 };
@@ -53,18 +52,18 @@ pub struct MiseInstall {
 
 impl MiseInstall {
     /// `repo`'s, when it sets `mise_install`: installed by `bin` (`MISE_BIN`) under `home`,
-    /// fetching with the credentials of `gerrit`, when it is on.
+    /// fetching with `git_env`, Gerrit's credentials when it is on.
     pub fn of(
         home: &Path,
         bin: &str,
-        gerrit: Option<&GerritConfig>,
+        git_env: Vec<(String, String)>,
         store: &Arc<Store>,
         repo: &Repo,
     ) -> Option<Self> {
         (repo.mise_install).then(|| Self {
             home: home.to_path_buf(),
             bin: bin.to_string(),
-            git_env: crate::config::git_credentials::git_env(gerrit),
+            git_env,
             store: Arc::clone(store),
             repo: repo.clone(),
         })

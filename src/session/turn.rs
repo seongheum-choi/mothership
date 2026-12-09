@@ -203,7 +203,8 @@ fn prepare(
             .and_then(|g| crate::repos::owning(&instance.repos(), &g.clone).cloned())
             .and_then(|repo| {
                 let (cfg, bin) = (&instance.cfg, &instance.cfg.agent.mise_bin);
-                host::MiseInstall::of(&cfg.home, bin, cfg.gerrit.as_ref(), &instance.store, &repo)
+                let git_env = crate::config::git_credentials::git_env(cfg.gerrit.as_ref());
+                host::MiseInstall::of(&cfg.home, bin, git_env, &instance.store, &repo)
             }),
         git: host::GitRuns::new(launch.git.clone(), marker),
         container_runtime: Arc::clone(&instance.container_runtime),

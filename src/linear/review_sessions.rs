@@ -1,6 +1,6 @@
 //! The Linear sessions as review feedback reaches them: prompting one, stopping its turn and
-//! telling it why, or opening one for a pull request on its issue, and nothing else of the
-//! instance.
+//! telling it why, or opening one for a pull request on its issue. It holds the Linear
+//! `Registry`, which reaches the whole `Instance`; its methods are all review gets of it.
 
 use super::{Linear, Opening};
 use crate::{session::Registry, sessions};
