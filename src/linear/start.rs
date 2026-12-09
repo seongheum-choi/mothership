@@ -1,20 +1,26 @@
 //! Starting a session's turn: record the session, settle its repository and mode, then run
 //! the prompt, or hold it with the replies that follow until the session can start.
 
-use super::routing::{Blocked, IssueLookup};
-use crate::{app::App, session::choice, store::SessionRec};
+use super::{
+    Linear,
+    routing::{Blocked, IssueLookup},
+};
+use crate::{
+    session::{Registry, choice},
+    store::SessionRec,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) async fn start_turn(
-    app: &Arc<App>,
+    linear: &Arc<Registry<Linear>>,
     sid: &str,
     issue: &Value,
     prompt: String,
     request: Option<&str>,
 ) {
     let field = |k: &str| issue[k].as_str().unwrap_or_default().to_string();
-    let opening = app.store.update(|s| {
+    let opening = linear.instance().store.update(|s| {
         let rec = s.sessions.entry(sid.to_string()).or_default();
         let fresh = rec.issue_id.is_empty();
         if fresh {
@@ -33,21 +39,21 @@ pub(super) async fn start_turn(
         rec.closed = false;
         opening
     });
-    let linear = &app.linear.surface;
+    let surface = &linear.surface;
     let mut lookup = IssueLookup::new(issue["id"].as_str().unwrap_or_default());
-    let directives = choice::record(&app.store, sid, request.unwrap_or_default());
+    let directives = choice::record(&linear.instance().store, sid, request.unwrap_or_default());
     // A refused directive comes back corrected in a new reply, so keeping the refused one too
     // would give the agent the request twice. The opening prompt is kept all the same: Linear's
     // issue context comes only with it.
     let keep = opening || directives.is_ok();
     let ready = match directives.map_err(Blocked::Stuck) {
-        Ok(()) => match linear
-            .choose_repo(&app.instance.repos(), sid, issue, request, &mut lookup)
+        Ok(()) => match surface
+            .choose_repo(&linear.instance().repos(), sid, issue, request, &mut lookup)
             .await
         {
             Ok(()) => {
-                let modes = crate::modes::dir(&app.cfg.home);
-                linear.choose_mode(&modes, sid, &mut lookup).await
+                let modes = crate::modes::dir(&linear.instance().cfg.home);
+                surface.choose_mode(&modes, sid, &mut lookup).await
             }
             blocked => blocked,
         },
@@ -55,7 +61,7 @@ pub(super) async fn start_turn(
     };
     if let Err(blocked) = ready {
         if keep {
-            app.store.update(|s| {
+            linear.instance().store.update(|s| {
                 if let Some(rec) = s.sessions.get_mut(sid) {
                     hold(&mut rec.pending_prompt, prompt);
                 }
@@ -71,10 +77,10 @@ pub(super) async fn start_turn(
                 json!({ "type": "error", "body": problem })
             }
         };
-        linear.api.activity(sid, content, false).await;
+        surface.api.activity(sid, content, false).await;
         return;
     }
-    let pending = app.store.update(|s| {
+    let pending = linear.instance().store.update(|s| {
         s.sessions
             .get_mut(sid)
             .and_then(|rec| rec.pending_prompt.take())
@@ -83,12 +89,12 @@ pub(super) async fn start_turn(
         Some(first) => format!("{first}\n\n{prompt}"),
         None => prompt,
     };
-    app.linear.submit(sid, prompt, ());
+    linear.submit(sid, prompt, ());
 }
 
 /// Runs every prompt held while the instance drained for a restart.
-pub fn release(app: &Arc<App>) {
-    let held: Vec<(String, String)> = app.store.update(|s| {
+pub fn release(linear: &Arc<Registry<Linear>>) {
+    let held: Vec<(String, String)> = linear.instance().store.update(|s| {
         s.sessions
             .iter_mut()
             .filter_map(|(sid, rec)| Some((sid.clone(), rec.held.take()?)))
@@ -96,7 +102,7 @@ pub fn release(app: &Arc<App>) {
     });
     for (sid, prompt) in held {
         tracing::info!("[{sid}] running the prompt held for the restart");
-        app.linear.submit(&sid, prompt, ());
+        linear.submit(&sid, prompt, ());
     }
 }
 

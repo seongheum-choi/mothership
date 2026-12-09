@@ -2,10 +2,11 @@
 //! its worktrees, with the repository's `after_worktree_remove`, and the processes its sessions
 //! left running.
 
+use super::Linear;
 use crate::{
-    app::App,
     host::after_worktree_remove,
     repos::{self, Repo},
+    session::Registry,
     sessions::existing_repo,
     store::SessionRec,
     worktree,
@@ -63,12 +64,13 @@ pub(super) fn issue_change(p: &Value) -> Option<IssueChange<'_>> {
 /// Stops the issue's running sessions. A closed issue also marks its sessions closed, removes
 /// their worktrees (branches stay; one with uncommitted changes is kept and logged) and kills
 /// the processes they left running.
-pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
+pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: IssueChange<'_>) {
     let (issue_id, note) = match change {
         IssueChange::Closed(id) => (id, "The issue was closed, so I stopped working on it."),
         IssueChange::Unassigned(id) => (id, "I was unassigned, so I stopped working on this."),
     };
-    let sessions: Vec<(String, SessionRec)> = app.store.read(|s| {
+    let instance = linear.instance();
+    let sessions: Vec<(String, SessionRec)> = instance.store.read(|s| {
         s.sessions
             .iter()
             .filter(|(_, r)| r.issue_id == issue_id)
@@ -76,24 +78,23 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
             .collect()
     });
     for (sid, _) in &sessions {
-        if app.linear.stop(sid, Some(note.into())) {
+        if linear.stop(sid, Some(note.into())) {
             tracing::info!("[{sid}] stopping: {change:?}");
         }
     }
     if matches!(change, IssueChange::Unassigned(_)) {
         return;
     }
-    app.store.update(|s| {
+    instance.store.update(|s| {
         for r in s.sessions.values_mut() {
             if r.issue_id == issue_id {
                 r.closed = true;
             }
         }
     });
-    let workspaces = app
-        .store
-        .read(|s| removable_workspaces(&s.sessions, issue_id));
-    let (repos, env) = (app.instance.repos(), app.instance.agent_env("linear"));
+    let store = &instance.store;
+    let workspaces = store.read(|s| removable_workspaces(&s.sessions, issue_id));
+    let (repos, env) = (instance.repos(), instance.agent_env("linear"));
     for (workspace, (sid, recorded)) in workspaces {
         let main_clone = match recorded {
             Some(_) => None,
@@ -101,7 +102,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
         };
         let repo = match cleanup_repo(
             &repos,
-            &app.cfg.worktrees_dir,
+            &instance.cfg.worktrees_dir,
             recorded.as_deref(),
             &workspace,
             main_clone.as_deref(),
@@ -114,8 +115,8 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
         };
         // Waits for a stopped turn to release the worktree. A prompt may have reopened the
         // issue, or another issue's session taken the worktree, in the meantime.
-        let _guard = app.instance.lock_workspace(&workspace).await;
-        if !app
+        let _guard = instance.lock_workspace(&workspace).await;
+        if !instance
             .store
             .read(|s| removable_workspaces(&s.sessions, issue_id).contains_key(&workspace))
         {
@@ -134,7 +135,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
                         repo.name
                     );
                     // Under the lock, so a session cutting the worktree again waits for it.
-                    after_worktree_remove(&app.cfg, &env, &sid, repo, &workspace).await;
+                    after_worktree_remove(&instance.cfg, &env, &sid, repo, &workspace).await;
                 }
                 Ok(false) => {
                     tracing::warn!(
@@ -149,7 +150,7 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
                 }
             }
         }
-        app.store.update(|s| {
+        instance.store.update(|s| {
             for r in s.sessions.values_mut() {
                 if r.issue_id == issue_id && r.workspace.as_ref() == Some(&workspace) {
                     r.workspace = None;
@@ -158,14 +159,14 @@ pub(super) async fn on_issue_change(app: &Arc<App>, change: IssueChange<'_>) {
         });
     }
     // After the worktree locks, so the stopped turns are gone; a reopened session keeps its own.
-    let closed: Vec<String> = app.store.read(|s| {
+    let closed: Vec<String> = instance.store.read(|s| {
         s.sessions
             .iter()
             .filter(|(_, r)| r.issue_id == issue_id && r.closed)
             .map(|(k, _)| k.clone())
             .collect()
     });
-    crate::session::orphans::kill_left(&app.cfg, closed.iter().map(String::as_str));
+    crate::session::orphans::kill_left(&instance.cfg, closed.iter().map(String::as_str));
 }
 
 /// The closed issue's workspaces that may go, each with the session that recorded it first

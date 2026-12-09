@@ -6,9 +6,13 @@ use std::sync::Arc;
 
 impl App {
     pub fn router(self: &Arc<Self>) -> Router {
-        let mut router = Router::new()
-            .route("/status", get(status::status))
-            .merge(crate::linear::routes(Arc::clone(&self.linear.surface.api)));
+        let mut router =
+            Router::new()
+                .route("/status", get(status::status))
+                .merge(crate::linear::routes(crate::linear::Hook {
+                    linear: Arc::clone(&self.linear),
+                    github: self.github.clone(),
+                }));
         if let Some(hook) = self.zulip_hook() {
             router = router.merge(crate::zulip::routes(hook));
         }
@@ -38,7 +42,7 @@ impl App {
             github: Arc::clone(github),
             live: Arc::clone(&self.instance.live),
             store: Arc::clone(&self.store),
-            sessions: crate::linear::ReviewSessions::new(self),
+            sessions: crate::linear::ReviewSessions::new(&self.linear),
             refresh: self.refresh(),
         })
     }
@@ -53,7 +57,7 @@ impl App {
             gerrit: Arc::clone(gerrit),
             http: self.http.clone(),
             store: Arc::clone(&self.store),
-            sessions: crate::linear::ReviewSessions::new(self),
+            sessions: crate::linear::ReviewSessions::new(&self.linear),
             refresh: self.refresh(),
         })
     }

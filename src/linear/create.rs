@@ -4,7 +4,7 @@
 
 use super::{Linear, start::start_turn};
 use crate::{
-    app::App,
+    session::Registry,
     store::{PullRequestRef, SessionRec},
 };
 use anyhow::{Context, Result};
@@ -46,7 +46,7 @@ impl Linear {
     /// first turn with the opening's prompt.
     pub async fn open_for_pull_request(
         &self,
-        app: &Arc<App>,
+        linear: &Arc<Registry<Linear>>,
         opening: Opening<'_>,
     ) -> Result<String> {
         let Opening {
@@ -63,7 +63,7 @@ impl Linear {
             // waits here, and finds the session recorded as opened by mothership.
             let guard = self.opening.lock().await;
             // A second mention that arrived while the first one opened the session joins it.
-            let existing = app.store.read(|s| {
+            let existing = linear.instance().store.read(|s| {
                 s.sessions
                     .iter()
                     .find(|(_, r)| r.pull_request.as_ref().is_some_and(|own| own.is(&pr)))
@@ -71,7 +71,7 @@ impl Linear {
             });
             if let Some(sid) = existing {
                 drop(guard);
-                start_turn(app, &sid, issue, prompt, None).await;
+                start_turn(linear, &sid, issue, prompt, None).await;
                 return Ok(sid);
             }
             // Every `created` webhook waits on this lock, so a call that hangs must not hold it.
@@ -93,13 +93,16 @@ impl Linear {
                 .context("agentSessionCreateOnIssue returned no session")?
                 .to_string();
             let rec = pull_request_rec(issue, repo, branch, pr.clone());
-            app.store.update(|s| s.sessions.insert(sid.clone(), rec));
+            linear
+                .instance()
+                .store
+                .update(|s| s.sessions.insert(sid.clone(), rec));
             sid
         };
         if let Err(e) = self.set_summary(&sid, &summary(&pr, title)).await {
             tracing::warn!("[{sid}] naming the session after {label} failed: {e:#}");
         }
-        start_turn(app, &sid, issue, prompt, None).await;
+        start_turn(linear, &sid, issue, prompt, None).await;
         Ok(sid)
     }
 

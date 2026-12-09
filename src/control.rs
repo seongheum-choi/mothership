@@ -2,7 +2,7 @@
 //! instance. It is a Unix socket only its user may open, so nothing it answers or does is
 //! reachable through the tunnel, which carries the HTTP port.
 
-use crate::app::App;
+use crate::{linear::Linear, session::Registry};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,8 +45,8 @@ pub fn socket(home: &Path) -> PathBuf {
 
 /// Listens on the control socket. Refuses to take it from another instance that still
 /// answers there; a socket file left by one that has exited is replaced.
-pub fn listen(app: &Arc<App>) -> Result<()> {
-    let path = socket(&app.cfg.home);
+pub fn listen(linear: &Arc<Registry<Linear>>) -> Result<()> {
+    let path = socket(&linear.instance().cfg.home);
     if std::os::unix::net::UnixStream::connect(&path).is_ok() {
         bail!("another mothership answers on {}", path.display());
     }
@@ -56,7 +56,7 @@ pub fn listen(app: &Arc<App>) -> Result<()> {
         UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("making {} private", path.display()))?;
-    tokio::spawn(accept(app.clone(), listener));
+    tokio::spawn(accept(Arc::clone(linear), listener));
     Ok(())
 }
 
@@ -65,11 +65,11 @@ pub fn remove(home: &Path) {
     let _ = std::fs::remove_file(socket(home));
 }
 
-async fn accept(app: Arc<App>, listener: UnixListener) {
+async fn accept(linear: Arc<Registry<Linear>>, listener: UnixListener) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(answer(app.clone(), stream));
+                tokio::spawn(answer(linear.clone(), stream));
             }
             Err(e) => {
                 tracing::warn!("control socket: {e:#}");
@@ -79,12 +79,12 @@ async fn accept(app: Arc<App>, listener: UnixListener) {
     }
 }
 
-async fn answer(app: Arc<App>, stream: UnixStream) {
+async fn answer(linear: Arc<Registry<Linear>>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
     let mut buf = Vec::new();
     let answer = match read.take(MAX_REQUEST).read_to_end(&mut buf).await {
         Ok(_) => match serde_json::from_slice::<Request>(&buf) {
-            Ok(request) => handle(&app, request).await,
+            Ok(request) => handle(&linear, request).await,
             Err(e) => Err(anyhow!("not a request: {e}")),
         },
         Err(e) => Err(anyhow!("reading the request: {e}")),
@@ -105,16 +105,16 @@ async fn answer(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-async fn handle(app: &Arc<App>, request: Request) -> Result<String> {
-    app.instance.refresh();
-    let linear = &app.linear.surface;
+async fn handle(linear: &Arc<Registry<Linear>>, request: Request) -> Result<String> {
+    linear.instance().refresh();
+    let surface = &linear.surface;
     match request {
-        Request::Status { issue } => linear.session_status(&app.linear, &issue).await,
+        Request::Status { issue } => surface.session_status(linear, &issue).await,
         Request::Reply {
             issue,
             body,
             dry_run,
-        } => linear.session_reply(app, &issue, &body, dry_run).await,
+        } => surface.session_reply(linear, &issue, &body, dry_run).await,
     }
 }
 

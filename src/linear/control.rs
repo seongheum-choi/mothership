@@ -4,7 +4,6 @@
 
 use super::{Linear, start::start_turn, thread::root_comment};
 use crate::{
-    app::App,
     session::{Activity, Registry},
     store::SessionRec,
 };
@@ -52,7 +51,7 @@ impl Linear {
     /// only says where it would go.
     pub async fn session_reply(
         &self,
-        app: &Arc<App>,
+        linear: &Arc<Registry<Linear>>,
         issue: &str,
         body: &str,
         dry_run: bool,
@@ -85,7 +84,7 @@ impl Linear {
         posted.insert(comment.clone());
         drop(posted);
         tracing::info!("[{sid}] reply {comment} from the CLI");
-        start_turn(app, sid, &issue_of(&rec), body.to_string(), Some(body)).await;
+        start_turn(linear, sid, &issue_of(&rec), body.to_string(), Some(body)).await;
         Ok(format!("replied in {target} (comment {comment})\n"))
     }
 
