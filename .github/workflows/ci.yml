@@ -34,6 +34,27 @@ jobs:
       - run: docker pull "$MOTHERSHIP_TEST_SANDBOX_IMAGE"
       - run: scripts/check.sh
 
+  deslop:
+    name: deslop-please
+    runs-on: ubuntu-latest
+    env:
+      # The v0.2.0 release commit. Move it only to a commit at least 7 days old, as
+      # .cargo/config.toml holds crates to; AGENTS.md's install command reads it from here.
+      DESLOP_PLEASE_REV: deab9f15b9fb08e815b95a9c43c24220279a2cfe
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/deslop-please
+          key: deslop-please-${{ runner.os }}-${{ env.DESLOP_PLEASE_REV }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          cargo install --locked deslop-please
+          --git https://github.com/deterministic-machines/deslop-please
+          --rev "$DESLOP_PLEASE_REV"
+      - run: scripts/deslop.sh
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest
