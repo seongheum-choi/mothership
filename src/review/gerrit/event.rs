@@ -113,7 +113,7 @@ pub(super) fn mentions(text: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gerrit::tests::{cfg, comment_added};
+    use crate::review::gerrit::tests::{cfg, comment_added};
     use serde_json::json;
 
     #[test]

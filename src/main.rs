@@ -7,8 +7,6 @@ mod cli;
 mod config;
 mod control;
 mod directive;
-mod gerrit;
-mod github;
 mod host;
 mod instance;
 mod linear;
@@ -84,7 +82,7 @@ async fn serve() -> Result<()> {
     (app.linear_surface)
         .start(&app.linear, &app.cfg.base_url)
         .await?;
-    github::start_login(app.github_user.as_ref());
+    review::github::start_login(app.github_user.as_ref());
     if let Some(tunnel) = tunnel {
         tokio::spawn(tunnel.supervise());
     }

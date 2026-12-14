@@ -6,11 +6,13 @@ mod status;
 
 use crate::{
     config::{Config, Live},
-    gerrit::Gerrit,
-    github::{GitHub, UserToken},
     instance::{Instance, TmpRoot},
     linear::Linear,
     review::warn_without_gerrit,
+    review::{
+        gerrit::Gerrit,
+        github::{GitHub, UserToken},
+    },
     session::Registry,
     store::Store,
     zulip::Zulip,
@@ -167,7 +169,7 @@ fn turn_env(user: Option<Arc<UserToken>>) -> crate::instance::TurnEnv {
         let user = user.clone();
         Box::pin(async move {
             let Some(user) = user else { return Vec::new() };
-            let token = crate::github::user_token::for_turn(&user).await;
+            let token = crate::review::github::user_token::for_turn(&user).await;
             token
                 .map(|t| ("GH_TOKEN".to_string(), t))
                 .into_iter()
