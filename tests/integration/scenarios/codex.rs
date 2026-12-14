@@ -160,8 +160,8 @@ async fn codex_runner_reaches_only_allowed_domains(ctx: Ctx) -> Result<()> {
     ensure!(
         profile.as_str().is_some_and(|p| p.contains(
             "(deny network-outbound (remote ip \"*:*\"))\n\
-             (allow network-outbound (remote ip \"localhost:*\"))"
-        )),
+             (allow network-outbound (remote ip \"localhost:"
+        ) && !p.contains("localhost:*")),
         "{profile}"
     );
     let probe = h.calls("egress");
