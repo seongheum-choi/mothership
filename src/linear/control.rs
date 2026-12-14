@@ -2,7 +2,7 @@
 //! its turn and last report, and a follow-up posted in the newest session's thread that runs as
 //! the session's next turn.
 
-use super::{Linear, thread::root_comment};
+use super::{Linear, api::thread::root_comment};
 use crate::{
     session::{Activity, Registry},
     shared::SessionRec,

@@ -2,7 +2,7 @@
 //! issue the pull request belongs to, so feedback on two pull requests of one issue never
 //! shares a session.
 
-use super::Linear;
+use crate::linear::Linear;
 use crate::{
     session::Registry,
     shared::{PullRequestRef, SessionRec},
@@ -109,7 +109,7 @@ impl Linear {
 impl Linear {
     /// Whether mothership opened the session `sid` itself, so its `created` webhook starts
     /// nothing: the turn is already under way.
-    pub(super) async fn opened_here(&self, sid: &str) -> bool {
+    pub(in crate::linear) async fn opened_here(&self, sid: &str) -> bool {
         let _guard = self.opening.lock().await;
         (self.store.session(sid)).is_some_and(|r| r.pull_request.is_some())
     }

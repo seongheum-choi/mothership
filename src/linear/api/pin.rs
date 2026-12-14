@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 /// The workspace (Linear organization) an OAuth token belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Workspace {
+pub(in crate::linear) struct Workspace {
     pub id: String,
     pub url_key: String,
     pub name: String,
@@ -46,7 +46,7 @@ impl std::fmt::Display for Workspace {
 
 /// The one workspace an instance serves, `None` until a token has been checked, and the one
 /// `LINEAR_WORKSPACE` requires.
-pub(super) struct Pin {
+pub(in crate::linear) struct Pin {
     required: Option<String>,
     pinned: Mutex<Option<Workspace>>,
 }
@@ -71,7 +71,7 @@ impl Pin {
         Ok(())
     }
 
-    pub(super) fn id(&self) -> Option<String> {
+    pub(in crate::linear) fn id(&self) -> Option<String> {
         self.pinned
             .lock()
             .expect("workspace lock poisoned")
@@ -96,7 +96,7 @@ fn check_pin(want: Option<&str>, pinned: Option<&Workspace>, ws: &Workspace) -> 
 
 /// Whether a webhook from `org` may be handled: only the pinned workspace's are. Before
 /// anything is pinned, every webhook is refused because nothing says whose it is.
-pub(super) fn admits(pinned: Option<&str>, org: Option<&str>) -> bool {
+pub(in crate::linear) fn admits(pinned: Option<&str>, org: Option<&str>) -> bool {
     pinned.is_some() && org == pinned
 }
 

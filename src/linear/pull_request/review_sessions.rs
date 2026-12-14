@@ -2,7 +2,8 @@
 //! telling it why, or opening one for a pull request on its issue. It holds the Linear surface
 //! and its `Registry`; its methods are all review gets of them.
 
-use super::{Linear, Opening};
+use super::Opening;
+use crate::linear::Linear;
 use crate::{session::Registry, sessions};
 use anyhow::Result;
 use serde_json::Value;

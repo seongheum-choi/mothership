@@ -1,9 +1,15 @@
 //! Linear GraphQL with the stored OAuth token, refreshed when it expires, the agent session
 //! mutations sessions make, and the token requests installing the app makes.
 
-use super::pin::{Pin, VIEWER_ORGANIZATION, Workspace};
+mod issue;
+pub(super) mod mcp;
+pub(super) mod oauth;
+pub(super) mod pin;
+pub(super) mod thread;
+
 use crate::{config::LinearConfig, shared::Tokens, store::Store};
 use anyhow::{Context, Result, bail};
+use pin::{Pin, VIEWER_ORGANIZATION, Workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};

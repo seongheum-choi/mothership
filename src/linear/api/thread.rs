@@ -1,7 +1,7 @@
 //! An issue's agent sessions as Linear has them: each session, the root comment of its thread,
 //! the last report among all its activities, and a reply posted under that root comment.
 
-use super::api::Api;
+use super::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
@@ -29,14 +29,14 @@ const COMMENT_CREATE: &str = "mutation($input: CommentCreateInput!) { \
      commentCreate(input: $input) { success comment { id } } }";
 
 /// An issue and its agent sessions, newest first.
-pub(super) struct IssueSessions {
+pub(in crate::linear) struct IssueSessions {
     pub issue: Value,
     pub sessions: Vec<Value>,
 }
 
 /// The activity a session last reported with.
 #[derive(Debug, PartialEq)]
-pub(super) struct Report {
+pub(in crate::linear) struct Report {
     pub at: String,
     /// `response`, `error` or `elicitation`.
     pub kind: String,
@@ -45,7 +45,7 @@ pub(super) struct Report {
 
 impl Api {
     /// The issue `key` (an identifier like `SH-1`, or an id) and its agent sessions.
-    pub(super) async fn issue_sessions(&self, key: &str) -> Result<IssueSessions> {
+    pub(in crate::linear) async fn issue_sessions(&self, key: &str) -> Result<IssueSessions> {
         let data = self.graphql(ISSUE_SESSIONS, json!({ "id": key })).await?;
         let issue = data["issue"].clone();
         if issue.is_null() {
@@ -62,7 +62,7 @@ impl Api {
     /// The last report among all of session `sid`'s activities, reading every page: Linear's
     /// order within a page is not the order they were posted in, and the newest may be on the
     /// last page.
-    pub(super) async fn last_report(&self, sid: &str) -> Result<Option<Report>> {
+    pub(in crate::linear) async fn last_report(&self, sid: &str) -> Result<Option<Report>> {
         let mut after: Option<String> = None;
         let mut last = None;
         for _ in 0..MAX_PAGES {
@@ -86,7 +86,7 @@ impl Api {
     }
 
     /// Posts `body` on the issue as a reply to `parent`. Returns the new comment's id.
-    pub(super) async fn reply_in_thread(
+    pub(in crate::linear) async fn reply_in_thread(
         &self,
         issue_id: &str,
         parent: &str,
@@ -118,7 +118,7 @@ fn newest_first(sessions: &mut [Value]) {
 /// The top-level comment of a session's thread: Linear's marker comment for a delegated
 /// session, or the comment whose mention opened it. A mention in a reply opens a session on
 /// that reply, whose thread is its parent's.
-pub(super) fn root_comment(session: &Value) -> Option<&str> {
+pub(in crate::linear) fn root_comment(session: &Value) -> Option<&str> {
     let comment = &session["comment"];
     comment["parent"]["id"]
         .as_str()

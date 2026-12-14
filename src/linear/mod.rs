@@ -6,27 +6,17 @@ mod admission;
 mod api;
 mod cleanup;
 mod control;
-mod create;
-mod issue;
 mod launch;
-mod mcp;
-mod oauth;
-mod on_pull_request;
-mod pin;
-mod pr;
 mod prerouting;
-mod review_sessions;
+mod pull_request;
 mod routing;
 mod settings;
 mod start;
-mod thread;
 mod webhook;
 mod worktree;
 
 pub use api::Api;
-pub use create::Opening;
-pub use on_pull_request::{FindPullRequest, PullRequestSession};
-pub use review_sessions::ReviewSessions;
+pub use pull_request::{FindPullRequest, Opening, PullRequestSession, ReviewSessions};
 pub use settings::Settings;
 
 use crate::{
@@ -60,7 +50,7 @@ pub struct Linear {
     /// Comments `mothership session reply` posted, until Linear's webhook for them comes.
     posted_replies: tokio::sync::Mutex<HashSet<String>>,
     /// Pull requests each session's running turn has mentioned so far.
-    turn_prs: Mutex<HashMap<String, Vec<pr::PullRequest>>>,
+    turn_prs: Mutex<HashMap<String, Vec<pull_request::links::PullRequest>>>,
 }
 
 impl Linear {
@@ -87,9 +77,9 @@ impl Linear {
     /// The install and MCP proxy routes, which get only the `Api`.
     fn api_routes<S: Clone + Send + Sync + 'static>(&self) -> Router<S> {
         Router::new()
-            .route("/oauth/authorize", get(oauth::authorize))
-            .route("/callback", get(oauth::callback))
-            .route(crate::instance::mcp::PATH, any(mcp::proxy))
+            .route("/oauth/authorize", get(api::oauth::authorize))
+            .route("/callback", get(api::oauth::callback))
+            .route(crate::instance::mcp::PATH, any(api::mcp::proxy))
             .with_state(Arc::clone(&self.api))
     }
 }

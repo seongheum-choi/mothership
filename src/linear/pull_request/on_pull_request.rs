@@ -3,7 +3,8 @@
 //! that record. One that cannot be, or whose pull request a session already owns, is answered
 //! with the reason.
 
-use super::{Linear, activity::unhandled, create::pull_request_rec};
+use super::create::pull_request_rec;
+use crate::linear::{Linear, activity::unhandled};
 use crate::{
     session::Registry,
     sessions::{self, Found},
@@ -37,7 +38,7 @@ pub type FindPullRequest = Box<
 impl Linear {
     /// Starts the session `sid` that Linear's `created` event `p` opened on a pull request, in a
     /// worktree on its head branch. The issue's state is left alone: the work is the pull request's.
-    pub(super) async fn open_on_pull_request(
+    pub(in crate::linear) async fn open_on_pull_request(
         &self,
         turns: &Arc<Registry<Self>>,
         find: Option<&FindPullRequest>,
@@ -110,7 +111,7 @@ impl Linear {
 
     /// The issue a session without one in its webhook was recorded on, with the fields
     /// [`Linear::start_or_hold`] reads.
-    pub(super) fn recorded_issue(&self, sid: &str) -> Option<Value> {
+    pub(in crate::linear) fn recorded_issue(&self, sid: &str) -> Option<Value> {
         let rec = self.store.session(sid).filter(|r| !r.issue_id.is_empty())?;
         Some(json!({
             "id": rec.issue_id,

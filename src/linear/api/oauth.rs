@@ -13,7 +13,7 @@ use std::{collections::HashMap, sync::Arc};
 
 /// Only installs into an empty token store: the endpoint is public, so once installed nobody
 /// can swap in their own workspace. To install again, clear `linear` in state.json and restart.
-pub(super) async fn authorize(
+pub(in crate::linear) async fn authorize(
     State(api): State<Arc<Api>>,
 ) -> Result<Redirect, (StatusCode, &'static str)> {
     if !api.store.linear_tokens().access_token.is_empty() {
@@ -36,7 +36,7 @@ pub(super) async fn authorize(
     Ok(Redirect::to(url.as_str()))
 }
 
-pub(super) async fn callback(
+pub(in crate::linear) async fn callback(
     State(api): State<Arc<Api>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> (StatusCode, String) {
