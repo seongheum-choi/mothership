@@ -1,0 +1,11 @@
+# Starts mothership-backup.service every hour, and at the next boot for an hour missed while off.
+
+[Unit]
+Description=Hourly mothership state.json backup
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

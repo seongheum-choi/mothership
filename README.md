@@ -416,7 +416,28 @@ Both ask the instance running in `MOTHERSHIP_HOME` through its socket `<home>/cl
 
 To restart without killing work while sessions overlap, drain first: `launchctl kill SIGUSR1 gui/$UID/com.mothership.agent` (or `kill -USR1`) makes new turns wait for the restart instead of starting, and `/status` reports `"draining":true`. Prompts that arrive meanwhile go on to a turn that is still running as usual; a Linear session with no running turn keeps its prompt in `state.json`, is told "mothership is restarting for an update; this turn starts as soon as it is back.", and runs it when mothership starts again. `SIGUSR2` ends the drain without a restart and runs the held turns at once. Zulip chat turns are short and keep starting while it drains.
 
-On Linux, run it as a systemd user service instead — see [`contrib/systemd/mothership.service`](contrib/systemd/mothership.service), whose header lists the matching `systemctl --user` commands. [`contrib/deploy-linux.sh`](contrib/deploy-linux.sh) pulls, builds, waits for idle the same way and drains with `systemctl --user kill -s USR1 --kill-whom=main` (only the main process, so the agents in the unit's cgroup get no signal), replaces `~/.mothership/bin/mothership`, restarts the unit and checks the commit `/status` reports, rolling back if it does not (see [Deploying without killing turns](#deploying-without-killing-turns)). Linux has no privacy prompts, so nothing is signed.
+On Linux, run it as a systemd user service instead — see [`contrib/systemd/mothership.service`](contrib/systemd/mothership.service), whose header lists the matching `systemctl --user` commands. [`contrib/deploy-linux.sh`](contrib/deploy-linux.sh) pulls, builds, waits for idle the same way and drains with `systemctl --user kill -s USR1 --kill-whom=main` (only the main process, so the agents in the unit's cgroup get no signal), replaces `~/.mothership/bin/mothership`, restarts the unit and checks the commit `/status` reports, rolling back if it does not (see [Deploying without killing turns](#deploying-without-killing-turns)). Linux has no privacy prompts, so nothing is signed. Install the [state.json backup](#backing-up-statejson) beside it.
+
+### Backing up state.json
+
+[`contrib/backup-state.sh`](contrib/backup-state.sh) copies `<home>/state.json` to `<home>/backups/state-<UTC time>.json` (mode 0600), on this machine only. It runs every hour from `mothership-backup.timer` and in `contrib/deploy-linux.sh` just before the new binary starts, so a copy taken before a release that changes the file's layout is always there. A copy identical to the newest one is not kept, and only the 48 newest stay (`KEEP`): 48 changes, at least two days back. A `state.json` that does not parse (cut short, empty, edited by hand) is not copied; the run exits 1 and the copies before it stay. Both scripts need `jq`.
+
+```sh
+install -m 755 contrib/backup-state.sh ~/.mothership/bin/
+cp contrib/systemd/mothership-backup.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mothership-backup.timer
+```
+
+To go back to a copy, after mothership refuses to start on a broken `state.json` or after a release changed it wrongly:
+
+```sh
+systemctl --user stop mothership
+contrib/restore-state.sh            # the newest copy that parses; or name one: contrib/restore-state.sh ~/.mothership/backups/state-….json
+systemctl --user start mothership
+```
+
+`contrib/restore-state.sh` refuses while `/status` answers (`STATUS_URL`), since the running instance would write the state it holds over the copy. It keeps the file it replaces as `state.json.replaced-<UTC time>`. After a release that changed the file wrongly, put `~/.mothership/bin/mothership.prev` back as the binary before starting, or the same release changes the copy again. Linear and GitHub tokens refreshed since the copy was taken may be refused, since a refresh replaces them; Linear's then needs the app installed again ([Linear auth](#linear-auth)), and GitHub's asks for a login at the next start. `contrib/tests/state-backup.test.sh` checks the rotation, the refusal of a broken file and this restore.
 
 ### Deploying without killing turns
 

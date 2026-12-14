@@ -1,0 +1,10 @@
+# Backs up ~/.mothership/state.json; started hourly by mothership-backup.timer.
+# Installed with the timer as README "Backing up state.json" describes; the script is
+# contrib/backup-state.sh, copied next to the binary.
+
+[Unit]
+Description=mothership state.json backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/.mothership/bin/backup-state.sh

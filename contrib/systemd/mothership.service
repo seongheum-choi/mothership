@@ -14,6 +14,7 @@
 # Restart by hand (after /status reports idle):   systemctl --user restart mothership
 # Drain / end a drain:                             systemctl --user kill -s USR1|USR2 mothership
 # Logs:                                            journalctl --user -u mothership -f
+# Backups:                                         mothership-backup.timer (README)
 # Remove:                                          systemctl --user disable --now mothership
 #
 # Secrets stay in ~/.mothership/.env, which mothership loads itself; keep them

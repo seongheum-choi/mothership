@@ -41,6 +41,9 @@ fi
 
 restart() { systemctl --user restart "$unit"; }
 logs() { echo "journalctl --user -u $unit -n 20"; }
+# The new binary may change state.json's layout at start, so the copy is taken while nothing runs;
+# see README "Backing up state.json". A failed backup does not stop the deploy.
+"$src/contrib/backup-state.sh" || echo "warning: state.json was not backed up before the deploy" >&2
 # The new process starts undrained and runs the held turns itself.
 drained=restarted
 swap_binary target/release/mothership
