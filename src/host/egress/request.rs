@@ -22,6 +22,15 @@ pub(super) struct Request {
 
 pub(super) fn parse(head: &str) -> Result<Request, &'static str> {
     let mut lines = head.split("\r\n");
+    // A bare CR or LF would end a line for an upstream that accepts it (nginx takes a bare LF),
+    // and a folded line would join the one before: either could smuggle a second request, with
+    // a `Host` of its own, past the rewrite below.
+    let smuggled = |(i, line): (usize, &str)| {
+        line.contains(['\r', '\n']) || (i > 0 && line.starts_with([' ', '\t']))
+    };
+    if lines.clone().enumerate().any(smuggled) {
+        return Err("a bare CR or LF, or a folded header line, in the request head");
+    }
     let line: Vec<&str> = lines.next().unwrap_or_default().split(' ').collect();
     let [method, target, version] = line[..] else {
         return Err("not an HTTP request");
@@ -123,6 +132,11 @@ mod tests {
             "GET https://github.com/ HTTP/1.1",
             "GET http://user@github.com/ HTTP/1.1",
             "GET /",
+            "GET http://a.example/ HTTP/1.1\r\nAccept: x\n\nGET / HTTP/1.1\nHost: evil.example",
+            "GET http://a.example/ HTTP/1.1\nHost: evil.example",
+            "GET http://a.example/ HTTP/1.1\r\nAccept: x\rHost: evil.example",
+            "GET http://a.example/ HTTP/1.1\r\nAccept: x\r\n Host: evil.example",
+            "GET http://a.example/ HTTP/1.1\r\nAccept: x\r\n\tHost: evil.example",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
