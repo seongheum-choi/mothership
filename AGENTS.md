@@ -88,7 +88,7 @@ To follow one session in the service log, search for its key in brackets (`[<Lin
 
 Run `scripts/check.sh`. The `.githooks/pre-commit` hook runs it when `core.hooksPath` points at `.githooks`.
 
-CI also runs `scripts/deslop.sh`, which fails on any `module-cycle`, `tangle` or `long-file` deslop-please reports and leaves its other lints alone. To run it locally, install the commit CI pins once, then run the script:
+CI also runs `scripts/deslop.sh`, which fails on any `module-cycle`, `tangle`, `long-file` or `field-leak` deslop-please reports and leaves its other lints alone. To run it locally, install the commit CI pins once, then run the script:
 
 ```sh
 cargo install --locked deslop-please --git https://github.com/deterministic-machines/deslop-please \
