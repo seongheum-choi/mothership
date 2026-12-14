@@ -2,8 +2,7 @@
 //! so the turns that start after the message run with them.
 
 use crate::{
-    directive,
-    shared::{EFFORTS, Runner},
+    shared::{EFFORTS, Runner, directive},
     shared::{Replaced, SessionRec},
     store::Store,
 };

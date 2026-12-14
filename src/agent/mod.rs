@@ -163,10 +163,11 @@ impl Agent {
         })
     }
 
-    /// Kills the agent and everything it started: see [`crate::process_tree::kill`].
+    /// Kills the agent and everything it started: see [`crate::shared::process_tree::kill`].
     pub async fn kill(&mut self) {
         if let Some(root) = self.child.id() {
-            let _ = tokio::task::spawn_blocking(move || crate::process_tree::kill(root)).await;
+            let _ =
+                tokio::task::spawn_blocking(move || crate::shared::process_tree::kill(root)).await;
         }
         let _ = self.child.kill().await;
     }

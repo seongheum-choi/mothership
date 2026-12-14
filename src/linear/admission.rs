@@ -9,7 +9,7 @@ use serde_json::Value;
 /// The payload, when `Linear-Signature` is hex(HMAC-SHA256(secret, raw body)) and its
 /// `webhookTimestamp` is within a minute of `now_ms`. A missing one is treated as a replay.
 fn verify(secret: &str, body: &[u8], signature: &str, now_ms: u64) -> Option<Value> {
-    if !crate::signature::hmac_sha256_hex_matches(secret, body, signature) {
+    if !crate::shared::signature::hmac_sha256_hex_matches(secret, body, signature) {
         return None;
     }
     let payload: Value = serde_json::from_slice(body).ok()?;

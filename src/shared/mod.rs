@@ -1,10 +1,14 @@
-//! Value types several modules share, kept here so none of them has to import another's
-//! adapter for them. Nothing in this module depends on the rest of the crate.
+//! What several modules share, kept here so none of them has to import another's adapter for
+//! it: value types, `[key=value]` directives, webhook signatures and killing a process tree.
+//! Nothing in this module depends on the rest of the crate.
 
+pub mod directive;
 pub mod limits;
+pub mod process_tree;
 mod review;
 mod runner;
 mod session_rec;
+pub mod signature;
 mod tokens;
 
 pub use review::ReviewBackend;
