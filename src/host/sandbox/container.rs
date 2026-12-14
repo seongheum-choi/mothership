@@ -361,13 +361,23 @@ mod tests {
             memory_mb: 64,
             ..CEILING
         };
+        // Read the cgroup's limits rather than fill them: a real OOM kill sends
+        // the desktop an out-of-memory alert on every test run.
         let v = result(
             &h,
-            &run("x=$(yes | head -c 268435456); echo survived", small, &[]),
+            &run(
+                "read max < /sys/fs/cgroup/memory.max; read swap < /sys/fs/cgroup/memory.swap.max\n\
+                 echo \"memory $max $swap\"",
+                small,
+                &[],
+            ),
         )
         .await;
-        assert_ne!(v["exit"], 0, "{v}");
-        assert!(!output(&v).contains(&"survived".into()));
+        assert_eq!(
+            output(&v).last().map(String::as_str),
+            Some("memory 67108864 0"),
+            "{v}"
+        );
 
         let few = Limits {
             pids: 16,
