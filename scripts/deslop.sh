@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The architectural lints that must stay at zero: no module cycle, no tangle, no long file, no
-# field leak. deslop-please's other lints (wide-directory, shallow-module) still report, so they
-# are filtered out here rather than failing the run.
+# field leak, no wide directory. deslop-please's other lint (shallow-module) still reports, so it
+# is filtered out here rather than failing the run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +12,7 @@ if ! jq -e 'has("diagnostics")' <<<"$report" >/dev/null 2>&1; then
     exit 1
 fi
 blocking=$(jq -r '.diagnostics[]
-    | select(.lint | IN("module-cycle", "tangle", "long-file", "field-leak"))
+    | select(.lint | IN("module-cycle", "tangle", "long-file", "field-leak", "wide-directory"))
     | "\(.file):\(.line): \(.lint): \(.message)", (.notes[] | "  \(.)")' <<<"$report")
 if [[ -n $blocking ]]; then
     echo "$blocking" >&2
