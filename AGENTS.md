@@ -23,6 +23,8 @@ A struct's fields are its own: code outside its methods calls a method that does
 
 One file, one responsibility. A file's logic, everything before `#[cfg(test)]` minus blank and `//` lines, stays at 200 lines or fewer; when it grows past that, split it along responsibilities rather than trimming lines. `scripts/check.sh` enforces this.
 
+A directory holds at most 15 files and directories, so `deslop-please` reports no `wide-directory`. When one grows past that, group the files that belong together into a submodule named for what they share, and leave a file with nothing in common with the rest where it is.
+
 | Module | Responsibility |
 | --- | --- |
 | `main.rs` | Startup and signals: SIGTERM shuts down, SIGUSR1 and SIGUSR2 start and end a drain for a restart |
@@ -82,7 +84,7 @@ To follow one session in the service log, search for its key in brackets (`[<Lin
 
 Run `scripts/check.sh`. The `.githooks/pre-commit` hook runs it when `core.hooksPath` points at `.githooks`.
 
-CI also runs `scripts/deslop.sh`, which fails on any `module-cycle`, `tangle`, `long-file` or `field-leak` deslop-please reports and leaves its other lints alone. To run it locally, install the commit CI pins once, then run the script:
+CI also runs `scripts/deslop.sh`, which fails on any `module-cycle`, `tangle`, `long-file`, `field-leak` or `wide-directory` deslop-please reports and leaves its other lints alone. To run it locally, install the commit CI pins once, then run the script:
 
 ```sh
 cargo install --locked deslop-please --git https://github.com/deterministic-machines/deslop-please \
