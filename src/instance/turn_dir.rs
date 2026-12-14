@@ -49,7 +49,7 @@ impl Instance {
             sandbox_image: launch.sandbox_image.clone(),
             sandbox_limits: launch.sandbox_limits.clone(),
             mise: (launch.git.as_ref())
-                .and_then(|g| crate::repos::owning(&self.repos(), &g.clone).cloned())
+                .and_then(|g| crate::config::repos::owning(&self.repos(), &g.clone).cloned())
                 .and_then(|repo| {
                     let git_env = crate::config::git_credentials::git_env(self.cfg.gerrit.as_ref());
                     let bin = &agent.mise_bin;

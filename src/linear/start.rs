@@ -55,7 +55,7 @@ impl Linear {
                 .await
             {
                 Ok(()) => {
-                    let modes = crate::modes::dir(&self.settings.home);
+                    let modes = crate::config::modes::dir(&self.settings.home);
                     self.choose_mode(&modes, sid, &mut lookup).await
                 }
                 blocked => blocked,

@@ -8,15 +8,11 @@ mod config;
 mod host;
 mod instance;
 mod linear;
-mod modes;
-mod repos;
 mod review;
-mod sandbox;
 mod session;
 mod sessions;
 mod shared;
 mod store;
-mod tunnel;
 mod worktree;
 mod zulip;
 
@@ -45,7 +41,7 @@ async fn serve() -> Result<()> {
     let mut cfg = config::Config::load()?;
     host::reset_run_root(&cfg.home).context("preparing the host run directory")?;
     let stops = [cfg.worktrees_dir.clone(), cfg.home.join("repos")];
-    let stops = sandbox::dotenv_stops(&cfg.home, &stops);
+    let stops = config::sandbox::dotenv_stops(&cfg.home, &stops);
     cfg.sandbox.read.extend(stops);
     let tunnel = cfg.tunnel.take();
     let app = app::App::new(cfg)?;
@@ -61,7 +57,7 @@ async fn serve() -> Result<()> {
              MOTHERSHIP_RUNS and no repository commands, and Claude's usage limit fails turns"
         );
     }
-    let allowlist = sandbox::allowed_domains(&app.cfg.home);
+    let allowlist = config::sandbox::allowed_domains(&app.cfg.home);
     if allowlist.exists() {
         tracing::warn!(
             "allowed-domains limits only Claude Code's Bash: Codex turns and host runs still \
@@ -95,7 +91,7 @@ async fn serve() -> Result<()> {
         if app.zulip.is_some() { "on" } else { "off" },
         if app.github.is_some() { "on" } else { "off" },
         if app.gerrit.is_some() { "on" } else { "off" },
-        repos::names(&app.instance.repos())
+        config::repos::names(&app.instance.repos())
     );
     axum::serve(
         listener,

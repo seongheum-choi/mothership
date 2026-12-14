@@ -2,8 +2,8 @@
 //! `REPO_PATH`/`BASE_BRANCH`) and the runner and model defaults, re-read when `repos.json` or
 //! `.env` changes. Other `.env` keys are read once at startup, so a change to one is only logged.
 
+use super::repos::Repo;
 use super::{model::ModelDefaults, vars::Vars};
-use crate::repos::Repo;
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
@@ -121,7 +121,7 @@ impl Live {
         *current = Arc::new(repos);
         tracing::info!(
             "settings: repositories reloaded: {}",
-            crate::repos::names(&current)
+            super::repos::names(&current)
         );
         Some(current.clone())
     }
@@ -130,7 +130,7 @@ impl Live {
 /// From `<home>/repos.json`, or the one `REPO_PATH`/`BASE_BRANCH` describe. Never empty.
 fn load_repos(vars: &Vars, home: &Path, user_home: &Path) -> Result<Vec<Repo>> {
     Ok(
-        match crate::repos::load(&home.join("repos.json"), user_home)? {
+        match super::repos::load(&home.join("repos.json"), user_home)? {
             Some(repos) => repos,
             None => vec![Repo::single(
                 PathBuf::from(vars.require("REPO_PATH")?),

@@ -4,8 +4,8 @@
 
 use super::Linear;
 use crate::{
+    config::repos::{self, Repo},
     instance::Instance,
-    repos::{self, Repo},
     session::Registry,
     sessions::existing_repo,
     shared::SessionRec,

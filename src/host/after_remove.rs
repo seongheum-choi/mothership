@@ -2,7 +2,7 @@
 //! its worktrees, to clean up what the worktree kept outside it, such as its databases.
 
 use super::process::{self, RunDir};
-use crate::{config::Config, repos::Repo};
+use crate::config::{Config, repos::Repo};
 use std::{path::Path, time::Duration};
 use tokio::process::Command;
 
@@ -53,7 +53,7 @@ async fn run(
         .ok_or("HOST_SANDBOX is not a file, so it cannot run confined")?;
     let root = super::run_root(&cfg.home);
     let dir = RunDir::create(&root).map_err(|e| format!("cannot make its directory: {e}"))?;
-    let settings = crate::sandbox::settings(
+    let settings = crate::config::sandbox::settings(
         &cfg.user_home,
         &cfg.home,
         &repo.path,

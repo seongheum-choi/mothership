@@ -2,7 +2,7 @@
 //! session's directories (its temporary one is `tmp.rs`'s).
 
 use super::Instance;
-use crate::{agent::Confined, sandbox};
+use crate::{agent::Confined, config::sandbox};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},

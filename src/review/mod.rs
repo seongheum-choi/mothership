@@ -7,7 +7,7 @@ pub mod github;
 pub mod intake;
 pub mod text;
 
-use crate::{repos::Repo, shared::ReviewBackend};
+use crate::{config::repos::Repo, shared::ReviewBackend};
 use anyhow::{Context, Result};
 use std::{
     os::unix::fs::PermissionsExt,

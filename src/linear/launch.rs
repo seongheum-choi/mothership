@@ -2,7 +2,7 @@
 //! system prompt that names them.
 
 use super::Linear;
-use crate::{modes, session::Place};
+use crate::{config::modes, session::Place};
 use anyhow::{Context, Result, bail};
 
 impl Linear {
@@ -15,7 +15,7 @@ impl Linear {
         let repo = rec
             .repo
             .as_deref()
-            .and_then(|name| crate::repos::by_name(&self.live.repos(), name).cloned())
+            .and_then(|name| crate::config::repos::by_name(&self.live.repos(), name).cloned())
             .context("the session's repository is not configured")?;
         if rec.mode_pending {
             bail!("the session's mode is not settled yet");
@@ -117,7 +117,7 @@ fn work_instructions(mode: Option<&modes::Mode>, delivery: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repos::Repo;
+    use crate::config::repos::Repo;
 
     #[test]
     fn delivery_instructions_come_after_the_mode() {

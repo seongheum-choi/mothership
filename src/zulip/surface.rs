@@ -2,7 +2,7 @@
 
 use super::{ANSWERED, RECEIVED, Ticket, Zulip};
 use crate::{
-    repos::Repo,
+    config::repos::Repo,
     session::{Outcome, Place, Surface, Update, choice},
     store::file_name,
 };

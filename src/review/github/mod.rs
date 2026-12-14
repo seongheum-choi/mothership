@@ -22,9 +22,8 @@ pub use device::start as start_login;
 pub use user_token::UserToken;
 
 use crate::{
-    config::{GitHubConfig, Live},
+    config::{GitHubConfig, Live, repos::Repo},
     linear::ReviewSessions,
-    repos::Repo,
     review::intake::Budget,
     store::Store,
 };

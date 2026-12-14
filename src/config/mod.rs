@@ -1,10 +1,16 @@
 //! Settings, read from the process environment and `<home>/.env` (the environment wins), and
-//! the repository list, runner and model defaults that are reloaded while running (`reload.rs`).
+//! the repository list, runner and model defaults that are reloaded while running (`reload.rs`);
+//! the repositories (`repos/`) and working modes (`modes/`) under `<home>`, and the sandbox rules
+//! and ingress tunnel made from the settings.
 
 pub mod git_credentials;
 mod model;
+pub mod modes;
 mod reload;
+pub mod repos;
+pub mod sandbox;
 mod surfaces;
+mod tunnel;
 mod vars;
 
 pub use model::ModelDefaults;
@@ -14,16 +20,13 @@ pub use surfaces::{
 };
 pub use vars::last_value;
 
-use crate::{
-    sandbox,
-    shared::{ReviewBackend, Tokens},
-    tunnel::Tunnel,
-};
+use crate::shared::{ReviewBackend, Tokens};
 use anyhow::{Context, Result};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tunnel::Tunnel;
 use vars::{Vars, parse_home_entries, parse_paths};
 
 const DEFAULT_HOST_SANDBOX: &str = if cfg!(target_os = "macos") {

@@ -1,7 +1,7 @@
 //! The session's git worktree: cut on the first turn, remembered, and cut again when it is gone.
 
 use super::Linear;
-use crate::{repos::Repo, shared::SessionRec, worktree};
+use crate::{config::repos::Repo, shared::SessionRec, worktree};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 

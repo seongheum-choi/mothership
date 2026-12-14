@@ -17,7 +17,7 @@ pub(super) fn install(home: &Path) -> Result<PathBuf> {
 
 /// `owner/name` of the `origin` remote of the clone at `path`.
 pub(super) fn origin_of(path: &Path) -> Result<String> {
-    let url = crate::repos::origin_url(path)?;
+    let url = crate::config::repos::origin_url(path)?;
     repo_from_remote(&url).with_context(|| format!("origin {url:?} is not an owner/name remote"))
 }
 
