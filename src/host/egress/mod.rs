@@ -3,13 +3,15 @@
 //! [`crate::config::sandbox::network_restricted`]) can reach no host directly, only this proxy,
 //! which mothership runs in-process and which refuses every host not on the list.
 //!
-//! On macOS the run's Seatbelt profile lets it connect only to localhost, where the proxy listens
-//! on a TCP port. On Linux the run gets a network namespace of its own with nothing but its
+//! On macOS the run's Seatbelt profile lets it connect only to the proxy's TCP port on localhost. On Linux the run gets a network namespace of its own with nothing but its
 //! loopback; the [`bridge`] in that namespace hands each connection to its loopback port on to
 //! the proxy's Unix socket.
 
+mod allow;
 mod bridge;
 mod proxy;
+mod relay;
+mod request;
 
 pub use bridge::{COMMAND, run as bridge};
 
@@ -21,9 +23,13 @@ use std::path::PathBuf;
 /// process listens.
 const BRIDGE_PORT: u16 = 3128;
 
-/// What a restricted run's Seatbelt profile adds: no connection to an address but localhost's.
-const SEATBELT: &str = "(deny network-outbound (remote ip \"*:*\"))\n\
-     (allow network-outbound (remote ip \"localhost:*\"))\n";
+/// What a restricted run's Seatbelt profile adds: no connection but to the proxy's `port`.
+fn seatbelt(port: u16) -> String {
+    format!(
+        "(deny network-outbound (remote ip \"*:*\"))\n\
+         (allow network-outbound (remote ip \"localhost:{port}\"))\n"
+    )
+}
 
 /// The running proxy, and where restricted runs reach it.
 pub struct Egress {
@@ -50,16 +56,25 @@ impl Egress {
             let started = if super::is_bwrap(sandbox) {
                 let socket = super::run_root(&cfg.home).join("egress.sock");
                 std::env::current_exe().and_then(|exe| {
-                    proxy::listen_unix(&socket, state.clone())?;
+                    proxy::listen_unix(&socket, state.clone(), proxy::MAX_CONNECTIONS)?;
                     Ok(At::Unix { socket, exe })
                 })
             } else {
-                proxy::listen_tcp(state.clone()).map(At::Tcp)
+                proxy::listen_tcp(state.clone(), proxy::MAX_CONNECTIONS).map(At::Tcp)
             };
             started
                 .inspect_err(|e| tracing::error!("the egress proxy did not start: {e}"))
                 .ok()
         });
+        let missing = allow::missing_for_codex(&state);
+        if at.is_some() && !missing.is_empty() {
+            tracing::warn!(
+                "{} leaves out {}, which Codex needs: Codex turns, and turns moved to Codex at \
+                 Claude's usage limit, will fail",
+                crate::config::sandbox::allowed_domains(&state).display(),
+                missing.join(", ")
+            );
+        }
         Self { state, at }
     }
 
@@ -74,7 +89,7 @@ impl Egress {
 
     /// `argv` (a run's command line before the program under `sandbox`, from
     /// [`super::confinement`]) with no way out but the proxy when `settings` are restricted:
-    /// Seatbelt's profile, `argv[2]`, gets [`SEATBELT`]; bubblewrap runs inside another
+    /// Seatbelt's profile, `argv[2]`, gets [`seatbelt`]; bubblewrap runs inside another
     /// bubblewrap that has a network namespace of its own and the [`bridge`] in it, outside the
     /// inner one's seccomp filter, which refuses the bridge's Unix socket, and its PID namespace,
     /// so the run cannot reach the bridge.
@@ -93,11 +108,11 @@ impl Egress {
                  is not running",
                 crate::config::sandbox::allowed_domains(&self.state).display()
             )),
-            Some(At::Tcp(_)) => {
+            Some(At::Tcp(port)) => {
                 let mut argv = argv;
                 argv.get_mut(2)
                     .ok_or("no Seatbelt profile")?
-                    .push_str(SEATBELT);
+                    .push_str(&seatbelt(*port));
                 Ok(argv)
             }
             Some(At::Unix { socket, exe }) => {
@@ -197,7 +212,11 @@ mod tests {
         let made = tcp
             .confine("/usr/bin/sandbox-exec", &strict, argv.to_vec())
             .unwrap();
-        assert_eq!(made[2], format!("(version 1)\n{SEATBELT}"));
+        assert_eq!(
+            made[2],
+            "(version 1)\n(deny network-outbound (remote ip \"*:*\"))\n\
+             (allow network-outbound (remote ip \"localhost:4000\"))\n"
+        );
         let env = tcp.env(&strict);
         assert!(env.contains(&("https_proxy".into(), "http://127.0.0.1:4000".into())));
         assert!(env.contains(&("NO_PROXY".into(), "localhost,127.0.0.1,::1".into())));

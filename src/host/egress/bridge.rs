@@ -8,7 +8,14 @@ use std::{
     os::unix::{net::UnixStream, process::ExitStatusExt},
     path::Path,
     process::{Command, ExitCode},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
+
+/// How many connections the bridge relays at once, two threads each; one past it is closed.
+const MAX_CONNECTIONS: usize = 256;
 
 /// mothership's hidden subcommand that runs [`run`]:
 /// `mothership egress-bridge <socket> <port> -- <command>…`.
@@ -32,13 +39,19 @@ pub fn run(socket: &Path, port: u16, argv: &[String]) -> io::Result<ExitCode> {
 }
 
 fn accept(listener: &TcpListener, socket: &Path) {
+    let open = Arc::new(AtomicUsize::new(0));
     for client in listener.incoming().filter_map(Result::ok) {
-        let socket = socket.to_path_buf();
+        if open.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+            open.fetch_sub(1, Ordering::Relaxed);
+            continue;
+        }
+        let (socket, open) = (socket.to_path_buf(), Arc::clone(&open));
         std::thread::spawn(move || {
             // A client whose proxy cannot be reached sees its connection closed.
             if let Ok(proxy) = UnixStream::connect(&socket) {
                 relay(&client, &proxy);
             }
+            open.fetch_sub(1, Ordering::Relaxed);
         });
     }
 }
