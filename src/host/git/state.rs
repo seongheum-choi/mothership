@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 pub struct GitRuns {
     pub(super) repo: Option<GitRepo>,
     last: Mutex<Option<claude_dir::Pending>>,
-    pub(super) broken: Arc<Notify>,
+    pub(in crate::host) broken: Arc<Notify>,
     pub(super) marker: PathBuf,
 }
 

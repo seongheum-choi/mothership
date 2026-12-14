@@ -5,7 +5,8 @@
 //! process at all. Whatever git starts would run with `.claude` writable, and on macOS it could
 //! leave the run's process group and outlive the check.
 
-use super::{bwrap, claude_dir::KEEP, seatbelt};
+use super::claude_dir::KEEP;
+use crate::host::{bwrap, seatbelt};
 use std::path::{Path, PathBuf};
 
 /// `-c` settings for every git either run starts, so nothing the session configures starts a
@@ -87,7 +88,7 @@ pub(super) fn local(
     args
 }
 
-/// `argv` from [`super::confinement`] with the workspace's `.claude` writable as well, but for
+/// `argv` from [`crate::host::confinement`] with the workspace's `.claude` writable as well, but for
 /// [`KEEP`]; on macOS, with no process started either.
 pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
     if Path::new(sandbox).file_name() == Some("bwrap".as_ref()) {

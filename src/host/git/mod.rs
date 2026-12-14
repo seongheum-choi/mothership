@@ -8,19 +8,29 @@
 //! - a reset is refused unless the pushed branch's `.claude` is the default branch's, or the
 //!   workspace's as it is, so it can neither bring changes in nor roll a guard back; a rebase is
 //!   refused when any commit it replays touches `.claude`;
-//! - only a second, purely local run may write `.claude` (see [`super::git_run`]);
+//! - only a second, purely local run may write `.claude` (see [`run`]);
 //! - afterwards, and again when the turn ends, `.claude/` must be as it was or as the target
 //!   has it, or mothership rebuilds it from what it read from `origin`; when it cannot, the
 //!   turn is stopped.
 
-use super::{
-    Host, claude_dir, clone, git_run, git_state::refuse_broken, process, upstream::Upstream,
-};
+mod claude_dir;
+mod clone;
+mod mise;
+mod rebuild;
+mod run;
+mod state;
+mod upstream;
+
+pub use mise::MiseInstall;
+pub use state::{GitRuns, broken_marker, refuse_broken};
+
+use super::{Host, process};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::ExitStatus,
 };
+use upstream::Upstream;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Op {
@@ -73,7 +83,7 @@ struct Plan {
     base: String,
     target: String,
     /// The `.claude` the target has.
-    files: super::rebuild::Files,
+    files: rebuild::Files,
 }
 
 impl Host {
@@ -83,7 +93,7 @@ impl Host {
         let plan = self.plan(op).await?;
         let args = [
             "-c".into(),
-            git_run::prepare(op == Op::Rebase),
+            run::prepare(op == Op::Rebase),
             "git".into(),
             plan.clone_git.display().to_string(),
             plan.branch.clone(),
@@ -176,9 +186,9 @@ impl Host {
             Op::Reset => &["reset", "--hard", target],
         };
         let tmp = dir.0.join("tmp");
-        let args = git_run::local(&git, &plan.clone_git, &self.cwd, &tmp, &committer, op_args);
+        let args = run::local(&git, &plan.clone_git, &self.cwd, &tmp, &committer, op_args);
         let mut sandbox = self.profile(&self.settings, &dir.0, None)?;
-        git_run::reopen(&self.sandbox, &mut sandbox, &self.cwd);
+        run::reopen(&self.sandbox, &mut sandbox, &self.cwd);
         // Settled whatever the run did: when it ends, when its turn stops it midway, and again
         // before the next run and when the turn ends. Read only now: Claude Code may have rewritten its own files during the first run.
         let before = claude_dir::snapshot(&claude);

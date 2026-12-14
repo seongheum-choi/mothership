@@ -12,7 +12,7 @@ use std::{
 };
 
 /// What Claude Code itself keeps in a project's `.claude`, untracked: a run may not write it
-/// (see [`super::git_run`]), so a check only asks that each stays the very file or directory
+/// (see [`super::run`]), so a check only asks that each stays the very file or directory
 /// it was, and a rebuild carries it over. Nothing new may appear under these names.
 pub(super) const KEEP: [&str; 3] = [".cc-writes", "settings.local.json", "worktrees"];
 
@@ -164,7 +164,7 @@ pub(super) fn holds(before: &Tree, files: &Files) -> bool {
 /// A `git` run's `.claude`, settled when asked and again when dropped: when its turn stops the
 /// run midway, before the next run starts, or when the turn ends. By then Claude Code may have
 /// rewritten what it keeps, so that is taken as it is. When `.claude` cannot be rebuilt, the
-/// workspace is marked broken in `marker` (see [`super::git::refuse_broken`]).
+/// workspace is marked broken in `marker` (see [`super::refuse_broken`]).
 pub(super) struct Pending {
     root: PathBuf,
     before: Tree,

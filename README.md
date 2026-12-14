@@ -489,7 +489,7 @@ cargo run
 
 `cargo test` includes [`tests/integration`](tests/integration), which runs the built binary against local stand-ins for Linear (through `LINEAR_API_URL` and `LINEAR_MCP_URL`), Zulip, GitHub webhooks, `claude` and `gh`. `cargo test --test integration -- <name>` runs only the scenarios whose name contains `<name>`; a failed one keeps its directory and prints the end of mothership's log.
 
-The [sandbox run](#sandbox-runs) tests in `src/host/container.rs` start real containers through `nerdctl` (`MOTHERSHIP_TEST_CONTAINER_RUNTIME` names another CLI) from a local `busybox` image (`MOTHERSHIP_TEST_SANDBOX_IMAGE` names another), and print `skipped:` and pass where the runtime or the image is out of reach, as inside the Bash sandbox; `nerdctl pull busybox` before running them. On CI (`CI` set) they fail instead of skipping; CI runs them through the runner's Docker with the image pinned in its workflow.
+The [sandbox run](#sandbox-runs) tests in `src/host/sandbox/container.rs` start real containers through `nerdctl` (`MOTHERSHIP_TEST_CONTAINER_RUNTIME` names another CLI) from a local `busybox` image (`MOTHERSHIP_TEST_SANDBOX_IMAGE` names another), and print `skipped:` and pass where the runtime or the image is out of reach, as inside the Bash sandbox; `nerdctl pull busybox` before running them. On CI (`CI` set) they fail instead of skipping; CI runs them through the runner's Docker with the image pinned in its workflow.
 
 An agent working on mothership inside the Bash sandbox cannot pass the scenarios that check a process tree is killed (`linear_stop_kills_the_agent`, `linear_agent_that_never_starts_is_stopped`, `sigterm_stops_running_agents`), since the sandbox blocks signalling those processes; CI is the gate for them.
 

@@ -8,11 +8,8 @@
 //! working tree or a worktree, which the session writes: there it could point mise's `github:`
 //! backend at any binary.
 
-use super::{
-    clone,
-    process::{self, RunDir},
-    upstream::Upstream,
-};
+use super::{clone::origin, upstream::Upstream};
+use crate::host::process::{self, RunDir};
 use crate::{
     repos::Repo,
     store::{Store, remove_if_present, write_private},
@@ -104,7 +101,7 @@ impl MiseInstall {
         let env: Vec<_> = (std::env::vars())
             .chain(self.git_env.iter().cloned())
             .collect();
-        let root = super::run_root(&self.home);
+        let root = crate::host::run_root(&self.home);
         let files = configs(&repo.path, &repo.base_branch, &root, &env).await?;
         let last = self.store.mise_installed(&repo.name);
         let Some(hash) = due(&files, last.as_deref()) else {
@@ -113,8 +110,8 @@ impl MiseInstall {
         let dir = self.home.join("mise").join(&repo.name);
         let cache = self.home.join("mise-cache");
         let io = |e: std::io::Error| format!("{}: {e}", dir.display());
-        super::private_dir(&dir).map_err(io)?;
-        super::private_dir(&cache).map_err(io)?;
+        crate::host::private_dir(&dir).map_err(io)?;
+        crate::host::private_dir(&cache).map_err(io)?;
         for name in CONFIGS {
             remove_if_present(&dir.join(name)).map_err(io)?;
         }
@@ -152,7 +149,7 @@ async fn configs(
     root: &Path,
     env: &[(String, String)],
 ) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    let url = clone::origin(&clone.join(".git"), env).await?;
+    let url = origin(&clone.join(".git"), env).await?;
     let up = Upstream::open(root, &url, base, env).await?;
     let commit = up.commit(&format!("refs/heads/{base}")).await?;
     let mut files = Vec::new();
