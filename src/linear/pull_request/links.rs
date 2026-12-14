@@ -2,7 +2,7 @@
 //! external URLs so the session shows them and Linear links the session to each pull request
 //! once it is synced.
 
-use super::Linear;
+use crate::linear::Linear;
 use crate::session::Outcome;
 use anyhow::Result;
 use serde_json::json;
@@ -10,7 +10,7 @@ use serde_json::json;
 /// A pull request or change URL without fragment or query, and its `owner/repo#n` or
 /// `project/+/n` label.
 #[derive(Debug, PartialEq)]
-pub(super) struct PullRequest {
+pub(in crate::linear) struct PullRequest {
     pub url: String,
     pub label: String,
 }
@@ -97,7 +97,7 @@ fn continues_number(c: char) -> bool {
 impl Linear {
     /// Remembers the pull requests and changes in the running turn's interim text of session
     /// `key`.
-    pub(super) fn note_pull_requests(&self, key: &str, text: &str) {
+    pub(in crate::linear) fn note_pull_requests(&self, key: &str, text: &str) {
         let found = pull_requests(text, self.settings.gerrit_url.as_deref());
         if found.is_empty() {
             return;
@@ -112,7 +112,7 @@ impl Linear {
     }
 
     /// Forgets what an earlier turn of `key` mentioned.
-    pub(super) fn start_turn(&self, key: &str) {
+    pub(in crate::linear) fn start_turn(&self, key: &str) {
         self.turn_prs
             .lock()
             .expect("turn_prs lock poisoned")
@@ -121,7 +121,7 @@ impl Linear {
 
     /// Adds the pull requests the turn mentioned, its reply included, that the session does
     /// not have yet. A failure is logged and leaves them unrecorded, so a later turn retries.
-    pub(super) async fn register_pull_requests(&self, key: &str, outcome: &Outcome) {
+    pub(in crate::linear) async fn register_pull_requests(&self, key: &str, outcome: &Outcome) {
         let reply = match outcome {
             Outcome::Reply(text) => text.as_str(),
             Outcome::Failed(_) | Outcome::Stopped(_) => "",

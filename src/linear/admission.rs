@@ -1,7 +1,7 @@
 //! Whether a Linear webhook is let in: its signature, its age and its workspace, and whether
 //! the user who called the agent is trusted.
 
-use super::{Api, Linear, pin::admits};
+use super::{Api, Linear, api::pin::admits};
 use crate::config::trusts;
 use axum::http::StatusCode;
 use serde_json::Value;

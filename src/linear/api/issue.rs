@@ -1,14 +1,14 @@
 //! The issue queries and mutations sessions make: what routing looks at, the branch name, and
 //! moving the issue to a started state.
 
-use super::api::Api;
+use super::Api;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 impl Api {
     /// The issue's description, project, team and labels: what repository routing looks at.
     /// Webhook payloads carry none of the last three.
-    pub(super) async fn issue_routing(&self, issue_id: &str) -> Result<Value> {
+    pub(in crate::linear) async fn issue_routing(&self, issue_id: &str) -> Result<Value> {
         let data = self
             .graphql(
                 "query($id: String!) { issue(id: $id) { description \
@@ -21,7 +21,7 @@ impl Api {
     }
 
     /// Linear's suggested git branch name for the issue ("Copy git branch name").
-    pub(super) async fn branch_name(&self, issue_id: &str) -> Result<String> {
+    pub(in crate::linear) async fn branch_name(&self, issue_id: &str) -> Result<String> {
         let data = self
             .graphql(
                 "query($id: String!) { issue(id: $id) { branchName } }",
@@ -35,7 +35,7 @@ impl Api {
     }
 
     /// Moves a not-yet-started issue to its team's first `started` state.
-    pub(super) async fn start_issue(&self, issue_id: &str) -> Result<()> {
+    pub(in crate::linear) async fn start_issue(&self, issue_id: &str) -> Result<()> {
         let data = self
             .graphql(
                 "query($id: String!) { issue(id: $id) { state { type } \
