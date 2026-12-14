@@ -1,17 +1,10 @@
-//! Linear webhooks: signature and workspace checks, then agent session events and issue
-//! changes, handled in the background.
+//! Linear webhooks: once `admission.rs` lets one in, agent session events and issue changes,
+//! handled in the background.
 
-use super::{
-    Api, Hook,
-    activity::unhandled,
-    cleanup::{issue_change, on_issue_change},
-    on_pull_request,
-    pin::admits,
-    start::start_turn,
-};
+use super::{Api, FindPullRequest, Hook, Linear, activity::unhandled, cleanup::issue_change};
 use crate::{
-    config::trusts,
-    session::{Outcome, Surface},
+    instance::Instance,
+    session::{Outcome, Registry, Surface},
 };
 use axum::{
     body::Bytes,
@@ -20,17 +13,6 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-/// The payload, when `Linear-Signature` is hex(HMAC-SHA256(secret, raw body)) and its
-/// `webhookTimestamp` is within a minute of `now_ms`. A missing one is treated as a replay.
-fn verify(secret: &str, body: &[u8], signature: &str, now_ms: u64) -> Option<Value> {
-    if !crate::signature::hmac_sha256_hex_matches(secret, body, signature) {
-        return None;
-    }
-    let payload: Value = serde_json::from_slice(body).ok()?;
-    let ts = payload["webhookTimestamp"].as_u64()?;
-    (now_ms.abs_diff(ts) <= 60_000).then_some(payload)
-}
 
 pub(super) async fn webhook(
     State(hook): State<Arc<Hook>>,
@@ -44,21 +26,10 @@ pub(super) async fn webhook(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let api = &hook.linear.surface.api;
-    let Some(payload) = verify(&api.cfg.webhook_secret, &body, signature, now_ms) else {
-        return StatusCode::UNAUTHORIZED;
+    let payload = match hook.linear.admit(&body, signature, now_ms) {
+        Ok(payload) => payload,
+        Err(refused) => return refused,
     };
-    let event = payload["type"].as_str().unwrap_or_default();
-    let org = payload["organizationId"].as_str();
-    let pinned = api.workspace.id();
-    if !admits(pinned.as_deref(), org) {
-        tracing::warn!(
-            "refused Linear webhook {event} from organization {} (pinned: {})",
-            org.unwrap_or("none"),
-            pinned.as_deref().unwrap_or("none")
-        );
-        return StatusCode::FORBIDDEN;
-    }
     // Linear wants a 200 within 5 seconds; the work happens in the background.
     tokio::spawn(handle(hook, payload));
     StatusCode::OK
@@ -67,96 +38,109 @@ pub(super) async fn webhook(
 /// Runs only for webhooks `admits` let through, so issue changes in another workspace never
 /// stop sessions or remove worktrees here.
 async fn handle(hook: Arc<Hook>, p: Value) {
-    let linear = &hook.linear;
-    linear.instance().refresh();
-    let api = &linear.surface.api;
-    if let Some(change) = issue_change(&p) {
-        on_issue_change(linear, change).await;
-        return;
-    }
-    if p["type"] != "AgentSessionEvent" {
-        return;
-    }
-    let Some(sid) = p["agentSession"]["id"].as_str() else {
-        tracing::warn!(
-            "ignored a Linear {} event without a session id",
-            p["action"]
-        );
-        return;
-    };
-    // A session opened on a pull request in Linear's review has no issue; once it starts, its
-    // record holds the issue the pull request belongs to.
-    let issueless = p["agentSession"]["issue"].is_null();
-    let recorded = issueless
-        .then(|| on_pull_request::recorded_issue(&api.store, sid))
-        .flatten();
-    let issue = recorded.as_ref().unwrap_or(&p["agentSession"]["issue"]);
-    let (prompt, request) = match p["action"].as_str() {
-        Some("created") if linear.surface.opened_here(sid).await => {
-            tracing::info!("[{sid}] linear created: opened by mothership, already started");
+    hook.instance.refresh();
+    let find = hook.find_pull_request.as_ref();
+    (hook.linear)
+        .on_event(&hook.turns, &hook.instance, find, &p)
+        .await;
+}
+
+impl Linear {
+    /// An admitted webhook's event: a session event runs or stops one of `turns`, an issue
+    /// change ends its sessions on `instance`, and a session Linear opened on a pull request
+    /// finds its issue with `find`.
+    async fn on_event(
+        &self,
+        turns: &Arc<Registry<Self>>,
+        instance: &Instance,
+        find: Option<&FindPullRequest>,
+        p: &Value,
+    ) {
+        let api = &self.api;
+        if let Some(change) = issue_change(p) {
+            self.on_issue_change(turns, instance, change).await;
             return;
         }
-        Some("prompted") if linear.surface.posted_here(&p).await => {
-            tracing::info!("[{sid}] linear prompted: a reply from the CLI, already running");
+        if p["type"] != "AgentSessionEvent" {
             return;
         }
-        Some(action @ ("created" | "prompted")) if !trusts(&api.cfg.trusted_users, &caller(&p)) => {
-            refuse(api, sid, action, caller(&p)[0]).await;
-            return;
-        }
-        // Even when recorded already: the issue's state is not this session's to move.
-        Some("created") if issueless => {
-            on_pull_request::open(linear, hook.find_pull_request.as_ref(), sid, &p).await;
-            return;
-        }
-        Some("created") => {
-            // A delegated session starts work on the issue. A mention may be just a question,
-            // so the agent moves those issues itself when it starts work (see the prompt).
-            if mention_request(&p).is_none()
-                && let Some(issue_id) = issue["id"].as_str()
-            {
-                let (api, sid, issue_id) = (Arc::clone(api), sid.to_string(), issue_id.to_string());
-                tokio::spawn(async move {
-                    if let Err(e) = api.start_issue(&issue_id).await {
-                        tracing::warn!("[{sid}] moving issue to started failed: {e:#}");
-                    }
-                });
-            }
-            (
-                initial_prompt(&p),
-                p["agentSession"]["comment"]["body"].as_str(),
-            )
-        }
-        Some("prompted") if p["agentActivity"]["signal"] == "stop" => {
-            if !linear.stop(sid, None) {
-                linear
-                    .surface
-                    .finish(sid, Vec::new(), Outcome::Stopped(None))
-                    .await;
-            }
-            return;
-        }
-        Some("prompted") if issue.is_null() => {
-            let reason = "This session has no Linear issue and never started, so I can't \
-                          continue it. Start a new one once its pull request links an issue.";
-            unhandled(api, sid, reason).await;
-            return;
-        }
-        Some("prompted") => {
-            let body = p["agentActivity"]["content"]["body"].as_str();
-            (body.unwrap_or_default().to_string(), body)
-        }
-        _ => {
-            let reason = format!(
-                "I don't handle agent session events of action {}.",
+        let Some(sid) = p["agentSession"]["id"].as_str() else {
+            tracing::warn!(
+                "ignored a Linear {} event without a session id",
                 p["action"]
             );
-            unhandled(api, sid, &reason).await;
             return;
-        }
-    };
-    tracing::info!("[{sid}] linear {} on {}", p["action"], issue["identifier"]);
-    start_turn(linear, sid, issue, prompt, request).await;
+        };
+        // A session opened on a pull request in Linear's review has no issue; once it starts, its
+        // record holds the issue the pull request belongs to.
+        let issueless = p["agentSession"]["issue"].is_null();
+        let recorded = issueless.then(|| self.recorded_issue(sid)).flatten();
+        let issue = recorded.as_ref().unwrap_or(&p["agentSession"]["issue"]);
+        let (prompt, request) = match p["action"].as_str() {
+            Some("created") if self.opened_here(sid).await => {
+                tracing::info!("[{sid}] linear created: opened by mothership, already started");
+                return;
+            }
+            Some("prompted") if self.posted_here(p).await => {
+                tracing::info!("[{sid}] linear prompted: a reply from the CLI, already running");
+                return;
+            }
+            Some(action @ ("created" | "prompted")) if !api.trusts(&caller(p)) => {
+                refuse(api, sid, action, caller(p)[0]).await;
+                return;
+            }
+            // Even when recorded already: the issue's state is not this session's to move.
+            Some("created") if issueless => {
+                self.open_on_pull_request(turns, find, sid, p).await;
+                return;
+            }
+            Some("created") => {
+                // A delegated session starts work on the issue. A mention may be just a question,
+                // so the agent moves those issues itself when it starts work (see the prompt).
+                if mention_request(p).is_none()
+                    && let Some(issue_id) = issue["id"].as_str()
+                {
+                    let (api, sid, issue_id) =
+                        (Arc::clone(api), sid.to_string(), issue_id.to_string());
+                    tokio::spawn(async move {
+                        if let Err(e) = api.start_issue(&issue_id).await {
+                            tracing::warn!("[{sid}] moving issue to started failed: {e:#}");
+                        }
+                    });
+                }
+                (
+                    initial_prompt(p),
+                    p["agentSession"]["comment"]["body"].as_str(),
+                )
+            }
+            Some("prompted") if p["agentActivity"]["signal"] == "stop" => {
+                if !turns.stop(sid, None) {
+                    self.finish(sid, Vec::new(), Outcome::Stopped(None)).await;
+                }
+                return;
+            }
+            Some("prompted") if issue.is_null() => {
+                let reason = "This session has no Linear issue and never started, so I can't \
+                              continue it. Start a new one once its pull request links an issue.";
+                unhandled(api, sid, reason).await;
+                return;
+            }
+            Some("prompted") => {
+                let body = p["agentActivity"]["content"]["body"].as_str();
+                (body.unwrap_or_default().to_string(), body)
+            }
+            _ => {
+                let reason = format!(
+                    "I don't handle agent session events of action {}.",
+                    p["action"]
+                );
+                unhandled(api, sid, &reason).await;
+                return;
+            }
+        };
+        tracing::info!("[{sid}] linear {} on {}", p["action"], issue["identifier"]);
+        self.start_or_hold(turns, sid, issue, prompt, request).await;
+    }
 }
 
 /// Who called the agent, as their Linear user id and email: who delegated or mentioned it for
@@ -220,20 +204,6 @@ fn mention_request(p: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn signature() {
-        let body = br#"{"webhookTimestamp":1000000}"#;
-        // python3 -c 'import hmac,hashlib;print(hmac.new(b"s",b"{\"webhookTimestamp\":1000000}",hashlib.sha256).hexdigest())'
-        let sig = "2645a623818ff5efc2f7f75075285d3e6f4ef1825d34f77912c56416571211b4";
-        assert!(verify("s", body, sig, 1_030_000).is_some());
-        assert!(
-            verify("s", body, sig, 1_070_000).is_none(),
-            "stale timestamp"
-        );
-        assert!(verify("t", body, sig, 1_030_000).is_none(), "wrong secret");
-        assert!(verify("s", body, "zz", 1_030_000).is_none(), "not hex");
-    }
 
     #[test]
     fn caller_is_the_session_creator_or_the_reply_author() {

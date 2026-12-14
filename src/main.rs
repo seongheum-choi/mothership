@@ -81,26 +81,9 @@ async fn serve() -> Result<()> {
             allowlist.display()
         );
     }
-    if app.linear.surface.api.required_workspace().is_none() {
-        tracing::warn!(
-            "LINEAR_WORKSPACE is not set: whichever workspace installs the app first is pinned"
-        );
-    }
-    if app.store.linear_tokens().access_token.is_empty() {
-        tracing::warn!(
-            "no Linear token yet: open {}/oauth/authorize; webhooks are refused until then",
-            app.cfg.base_url
-        );
-    } else {
-        app.linear
-            .surface
-            .api
-            .pin_current()
-            .await
-            .context("pinning the Linear workspace")?;
-        // Prompts held for the restart that started this process.
-        linear::release(&app.linear);
-    }
+    (app.linear_surface)
+        .start(&app.linear, &app.cfg.base_url)
+        .await?;
     github::start_login(app.github_user.as_ref());
     if let Some(tunnel) = tunnel {
         tokio::spawn(tunnel.supervise());
@@ -109,7 +92,7 @@ async fn serve() -> Result<()> {
         .await
         .with_context(|| format!("binding {}", app.cfg.bind))?;
     // After the port: a second instance on this home stops there, before it takes the socket.
-    let control = control::listen(&app.linear)
+    let control = control::listen(&app.cfg.home, app.control())
         .inspect_err(|e| tracing::warn!("`mothership session` is off: {e:#}"))
         .is_ok();
     tracing::info!(
@@ -154,7 +137,7 @@ async fn drain_signals(app: std::sync::Arc<app::App>, (mut drain, mut resume): S
             }
             _ = resume.recv() => {
                 app.instance.end_drain();
-                linear::release(&app.linear);
+                app.linear_surface.release(&app.linear);
             }
         }
     }

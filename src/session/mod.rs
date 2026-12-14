@@ -154,7 +154,8 @@ pub enum Msg<T> {
 
 /// Running conversations of one surface.
 pub struct Registry<S: Surface> {
-    pub surface: S,
+    /// The surface its conversations report to, which the adapter holds too.
+    surface: Arc<S>,
     /// What its turns get of the instance.
     instance: Arc<Instance>,
     live: Mutex<HashMap<String, mpsc::UnboundedSender<Msg<S::Ticket>>>>,
@@ -162,18 +163,13 @@ pub struct Registry<S: Surface> {
 }
 
 impl<S: Surface> Registry<S> {
-    pub fn new(surface: S, instance: Arc<Instance>) -> Self {
+    pub fn new(surface: Arc<S>, instance: Arc<Instance>) -> Self {
         Self {
             surface,
             instance,
             live: Mutex::default(),
             activity: Activities::default(),
         }
-    }
-
-    /// What its turns get of the instance.
-    pub fn instance(&self) -> &Arc<Instance> {
-        &self.instance
     }
 
     /// The conversations with a worker, and the sender to each.

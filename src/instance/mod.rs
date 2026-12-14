@@ -39,11 +39,11 @@ pub type TurnEnv =
 
 pub struct Instance {
     /// Settings read at startup.
-    pub cfg: Arc<Config>,
+    cfg: Arc<Config>,
     /// The repository list and model defaults, reloaded when their files change.
     live: Arc<Live>,
     /// Shared with the work it starts in the background (see [`crate::host::MiseInstall`]).
-    pub store: Arc<Store>,
+    store: Arc<Store>,
     /// Where each session's `TMPDIR` is.
     tmp: TmpRoot,
     /// What `sandbox` runs start their containers through, and whether mothership started it.
@@ -144,6 +144,18 @@ impl Instance {
     /// Session `key`'s own directory: its progress file and the runs it asks mothership for.
     pub fn session_dir(&self, key: &str) -> PathBuf {
         self.cfg.session_dir(key)
+    }
+
+    /// Runs `repo`'s `after_worktree_remove` for the worktree `removed` that session `sid`
+    /// used, with `env` as the agent's environment (see [`crate::host::after_worktree_remove`]).
+    pub async fn after_worktree_remove(
+        &self,
+        env: &[(String, String)],
+        sid: &str,
+        repo: &Repo,
+        removed: &Path,
+    ) {
+        crate::host::after_worktree_remove(&self.cfg, env, sid, repo, removed).await;
     }
 
     /// Session `key`'s record, as the store has it now.

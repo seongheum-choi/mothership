@@ -28,7 +28,12 @@ pub struct App {
     pub live: Arc<Live>,
     /// What every turn gets, which each surface's [`Registry`] holds too.
     pub instance: Arc<Instance>,
+    /// The Linear surface, which its routes, review and the control socket hold beside its
+    /// sessions' turns.
+    pub linear_surface: Arc<Linear>,
     pub linear: Arc<Registry<Linear>>,
+    /// The Zulip surface its routes hold, when Zulip is on.
+    pub zulip_surface: Option<Arc<Zulip>>,
     pub zulip: Option<Arc<Registry<Zulip>>>,
     pub github: Option<Arc<GitHub>>,
     pub gerrit: Option<Arc<Gerrit>>,
@@ -88,25 +93,45 @@ impl App {
             on_repos(&cfg, github.clone(), gerrit.clone()),
         ));
         let settings = crate::linear::Settings::of(&cfg, bin_dirs);
-        let linear = Linear::new(api, settings, Arc::clone(&live));
-        let linear = Arc::new(Registry::new(linear, Arc::clone(&instance)));
-        let zulip = (cfg.zulip.clone()).map(|z| {
+        let linear_surface = Arc::new(Linear::new(
+            api,
+            settings,
+            Arc::clone(&live),
+            Arc::clone(&store),
+        ));
+        let linear = Arc::new(Registry::new(
+            Arc::clone(&linear_surface),
+            Arc::clone(&instance),
+        ));
+        let zulip_surface = (cfg.zulip.clone()).map(|z| {
             let (live, store) = (Arc::clone(&live), Arc::clone(&store));
-            let zulip = Zulip::new(z, http.clone(), &cfg, live, store);
-            Arc::new(Registry::new(zulip, Arc::clone(&instance)))
+            Arc::new(Zulip::new(z, http.clone(), &cfg, live, store))
         });
+        let zulip = (zulip_surface.as_ref())
+            .map(|z| Arc::new(Registry::new(Arc::clone(z), Arc::clone(&instance))));
         Ok(Arc::new(Self {
             cfg,
             http,
             store,
             live,
             instance,
+            linear_surface,
             linear,
+            zulip_surface,
             zulip,
             github,
             gerrit,
             github_user,
         }))
+    }
+
+    /// What the control socket's requests get.
+    pub fn control(&self) -> crate::control::Control {
+        crate::control::Control {
+            linear: Arc::clone(&self.linear_surface),
+            turns: Arc::clone(&self.linear),
+            instance: Arc::clone(&self.instance),
+        }
     }
 
     fn busy(&self) -> bool {

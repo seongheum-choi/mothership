@@ -4,7 +4,7 @@
 
 use super::Linear;
 use crate::{
-    host::after_worktree_remove,
+    instance::Instance,
     repos::{self, Repo},
     session::Registry,
     sessions::existing_repo,
@@ -15,7 +15,6 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Component, Path, PathBuf},
-    sync::Arc,
 };
 
 /// A change to an issue that ends the agent's work on it.
@@ -61,93 +60,102 @@ pub(super) fn issue_change(p: &Value) -> Option<IssueChange<'_>> {
     }
 }
 
-/// Stops the issue's running sessions. A closed issue also marks its sessions closed, removes
-/// their worktrees (branches stay; one with uncommitted changes is kept and logged) and kills
-/// the processes they left running.
-pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: IssueChange<'_>) {
-    let (issue_id, note) = match change {
-        IssueChange::Closed(id) => (id, "The issue was closed, so I stopped working on it."),
-        IssueChange::Unassigned(id) => (id, "I was unassigned, so I stopped working on this."),
-    };
-    let instance = linear.instance();
-    let sessions = instance.store.sessions_where(|r| r.issue_id == issue_id);
-    for sid in sessions.keys() {
-        if linear.stop(sid, Some(note.into())) {
-            tracing::info!("[{sid}] stopping: {change:?}");
-        }
-    }
-    if matches!(change, IssueChange::Unassigned(_)) {
-        return;
-    }
-    let store = &instance.store;
-    store.update_each_session(|r| {
-        if r.issue_id == issue_id {
-            r.closed = true;
-        }
-    });
-    let workspaces = store.read_sessions(|s| removable_workspaces(s, issue_id));
-    let (repos, env) = (instance.repos(), instance.agent_env("linear"));
-    for (workspace, (sid, recorded)) in workspaces {
-        let main_clone = match recorded {
-            Some(_) => None,
-            None => worktree::main_clone(&workspace).await.ok(),
+impl Linear {
+    /// Stops the issue's running sessions. A closed issue also marks its sessions closed, removes
+    /// their worktrees (branches stay; one with uncommitted changes is kept and logged) and kills
+    /// the processes they left running.
+    pub(super) async fn on_issue_change(
+        &self,
+        turns: &Registry<Self>,
+        instance: &Instance,
+        change: IssueChange<'_>,
+    ) {
+        let (issue_id, note) = match change {
+            IssueChange::Closed(id) => (id, "The issue was closed, so I stopped working on it."),
+            IssueChange::Unassigned(id) => (id, "I was unassigned, so I stopped working on this."),
         };
-        let repo = match cleanup_repo(
-            &repos,
-            &instance.cfg.worktrees_dir,
-            recorded.as_deref(),
-            &workspace,
-            main_clone.as_deref(),
-        ) {
-            Ok(repo) => repo,
-            Err(why) => {
-                tracing::info!("[{sid}] keeping {}: {why}", workspace.display());
-                continue;
-            }
-        };
-        // Waits for a stopped turn to release the worktree. A prompt may have reopened the
-        // issue, or another issue's session taken the worktree, in the meantime.
-        let _guard = instance.lock_workspace(&workspace).await;
-        if !store.read_sessions(|s| removable_workspaces(s, issue_id).contains_key(&workspace)) {
-            tracing::info!(
-                "[{sid}] keeping worktree {}: an open session uses it again",
-                workspace.display()
-            );
-            continue;
-        }
-        if workspace.exists() {
-            match worktree::remove(&repo.path, &workspace).await {
-                Ok(true) => {
-                    tracing::info!(
-                        "[{sid}] removed worktree {} from {}",
-                        workspace.display(),
-                        repo.name
-                    );
-                    // Under the lock, so a session cutting the worktree again waits for it.
-                    after_worktree_remove(&instance.cfg, &env, &sid, repo, &workspace).await;
-                }
-                Ok(false) => {
-                    tracing::warn!(
-                        "[{sid}] keeping worktree {}: it has uncommitted changes",
-                        workspace.display()
-                    );
-                    continue;
-                }
-                Err(e) => {
-                    tracing::warn!("[{sid}] removing worktree {}: {e:#}", workspace.display());
-                    continue;
-                }
+        let sessions = self.store.sessions_where(|r| r.issue_id == issue_id);
+        for sid in sessions.keys() {
+            if turns.stop(sid, Some(note.into())) {
+                tracing::info!("[{sid}] stopping: {change:?}");
             }
         }
+        if matches!(change, IssueChange::Unassigned(_)) {
+            return;
+        }
+        let store = &self.store;
         store.update_each_session(|r| {
-            if r.issue_id == issue_id && r.workspace.as_ref() == Some(&workspace) {
-                r.workspace = None;
+            if r.issue_id == issue_id {
+                r.closed = true;
             }
         });
+        let workspaces = store.read_sessions(|s| removable_workspaces(s, issue_id));
+        let (repos, env) = (instance.repos(), instance.agent_env("linear"));
+        for (workspace, (sid, recorded)) in workspaces {
+            let main_clone = match recorded {
+                Some(_) => None,
+                None => worktree::main_clone(&workspace).await.ok(),
+            };
+            let repo = match cleanup_repo(
+                &repos,
+                &self.settings.worktrees_dir,
+                recorded.as_deref(),
+                &workspace,
+                main_clone.as_deref(),
+            ) {
+                Ok(repo) => repo,
+                Err(why) => {
+                    tracing::info!("[{sid}] keeping {}: {why}", workspace.display());
+                    continue;
+                }
+            };
+            // Waits for a stopped turn to release the worktree. A prompt may have reopened the
+            // issue, or another issue's session taken the worktree, in the meantime.
+            let _guard = instance.lock_workspace(&workspace).await;
+            if !store.read_sessions(|s| removable_workspaces(s, issue_id).contains_key(&workspace))
+            {
+                tracing::info!(
+                    "[{sid}] keeping worktree {}: an open session uses it again",
+                    workspace.display()
+                );
+                continue;
+            }
+            if workspace.exists() {
+                match worktree::remove(&repo.path, &workspace).await {
+                    Ok(true) => {
+                        tracing::info!(
+                            "[{sid}] removed worktree {} from {}",
+                            workspace.display(),
+                            repo.name
+                        );
+                        // Under the lock, so a session cutting the worktree again waits for it.
+                        instance
+                            .after_worktree_remove(&env, &sid, repo, &workspace)
+                            .await;
+                    }
+                    Ok(false) => {
+                        tracing::warn!(
+                            "[{sid}] keeping worktree {}: it has uncommitted changes",
+                            workspace.display()
+                        );
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!("[{sid}] removing worktree {}: {e:#}", workspace.display());
+                        continue;
+                    }
+                }
+            }
+            store.update_each_session(|r| {
+                if r.issue_id == issue_id && r.workspace.as_ref() == Some(&workspace) {
+                    r.workspace = None;
+                }
+            });
+        }
+        // After the worktree locks, so the stopped turns are gone; a reopened session keeps its own.
+        let closed = store.sessions_where(|r| r.issue_id == issue_id && r.closed);
+        crate::session::orphans::kill_left(instance, closed.keys().map(String::as_str));
     }
-    // After the worktree locks, so the stopped turns are gone; a reopened session keeps its own.
-    let closed = store.sessions_where(|r| r.issue_id == issue_id && r.closed);
-    crate::session::orphans::kill_left(instance, closed.keys().map(String::as_str));
 }
 
 /// The closed issue's workspaces that may go, each with the session that recorded it first

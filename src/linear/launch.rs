@@ -11,7 +11,7 @@ impl Linear {
     /// naming them and how to deliver.
     pub(super) async fn turn_place(&self, key: &str) -> Result<Place> {
         let cfg = &self.settings;
-        let rec = (self.api.store.session(key)).context("unknown agent session")?;
+        let rec = (self.store.session(key)).context("unknown agent session")?;
         let repo = rec
             .repo
             .as_deref()
