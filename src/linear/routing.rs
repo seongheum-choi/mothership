@@ -60,7 +60,7 @@ impl Linear {
         lookup: &mut IssueLookup<'_>,
     ) -> Result<(), Blocked> {
         let (current, workspace, branch) =
-            (self.store.session(sid)).map_or_default(|r| (r.repo, r.workspace, r.branch));
+            (self.api.store.session(sid)).map_or_default(|r| (r.repo, r.workspace, r.branch));
         if let Some(name) = current {
             // Choosing again would leave the old repository's worktree and Claude session under
             // another repository's prompt and sandbox.
