@@ -91,7 +91,7 @@ pub(super) fn local(
 /// `argv` from [`crate::host::confinement`] with the workspace's `.claude` writable as well, but for
 /// [`KEEP`]; on macOS, with no process started either.
 pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
-    if Path::new(sandbox).file_name() == Some("bwrap".as_ref()) {
+    if crate::host::is_bwrap(sandbox) {
         bwrap::reopen(argv, cwd, &KEEP);
     } else if let Some(profile) = argv.get_mut(2) {
         // Last, since Seatbelt takes the last rule that matches; under the workspace as written

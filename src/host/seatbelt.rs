@@ -25,7 +25,8 @@ use std::{
 /// - [`ESCAPES`]: nothing outside the sandbox can be asked to run something for it.
 ///
 /// Paths are matched as written and as resolved, since Seatbelt sees resolved paths. The
-/// network stays open, as under Claude Code's sandbox with `bypassPermissions`.
+/// network stays open, as under Claude Code's sandbox with `bypassPermissions`, unless
+/// `allowed-domains` limits it (see [`super::Egress::confine`]).
 pub(super) fn profile(
     settings: &Value,
     workspace: &[PathBuf],

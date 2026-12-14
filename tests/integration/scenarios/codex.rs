@@ -2,7 +2,7 @@
 //! `[runner=…]` directive.
 
 use crate::{
-    fake::{CLAUDE_LIMIT, CODEX_RELEASE, CODEX_SCRIPT, HOLD, RELEASE},
+    fake::{CLAUDE_LIMIT, CODEX_RELEASE, CODEX_SCRIPT, EGRESS_PROBE, HOLD, RELEASE},
     harness::{Ctx, Harness, Setup, eventually},
     scenarios::{
         Scenario, argv, body, created, flag, issue, mentioned, prompted, scenarios, thoughts,
@@ -16,6 +16,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     codex_runner_answers_with_thoughts_and_a_response,
     codex_runner_resumes_the_thread_with_a_prompt_from_mid_turn,
     codex_runner_refuses_without_a_host_sandbox,
+    codex_runner_reaches_only_allowed_domains,
     claude_usage_limit_moves_turns_to_codex_until_it_resets,
     runner_directive_keeps_the_session_on_codex,
     runner_directive_keeps_the_session_on_claude_at_the_limit,
@@ -132,6 +133,52 @@ async fn codex_runner_answers_with_thoughts_and_a_response(ctx: Ctx) -> Result<(
     ensure!(
         sessions["s40"]["agent_sessions"] == json!({"codex": format!("thread-{}", call["pid"])}),
         "{sessions}"
+    );
+    Ok(())
+}
+
+/// With `<home>/allowed-domains` there, a Codex turn's profile lets it connect only to localhost,
+/// and its environment points it at mothership's egress proxy, which opens a tunnel to a host on
+/// the list and refuses one that is not, saying why.
+async fn codex_runner_reaches_only_allowed_domains(ctx: Ctx) -> Result<()> {
+    let h = codex_harness(&ctx).await?;
+    std::fs::write(
+        h.home.join(".mothership/allowed-domains"),
+        "# the mock\nlocalhost\n",
+    )?;
+    let allowed = h.mock.url.replace("http://127.0.0.1", "localhost");
+    std::fs::write(
+        h.dir.join(EGRESS_PROBE),
+        format!("{allowed}\nblocked.invalid:443\n"),
+    )?;
+    let issue = issue(43, "Fetch it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s43", &issue, "context of SH-43")).await? == 200);
+    h.activity("s43", "response", 1).await?;
+
+    let profile = h.calls("sandbox-exec")[0]["profile"].clone();
+    ensure!(
+        profile.as_str().is_some_and(|p| p.contains(
+            "(deny network-outbound (remote ip \"*:*\"))\n\
+             (allow network-outbound (remote ip \"localhost:*\"))"
+        )),
+        "{profile}"
+    );
+    let probe = h.calls("egress");
+    ensure!(probe.len() == 1, "{probe:#?}");
+    let results = &probe[0]["results"];
+    ensure!(
+        probe[0]["proxy"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("http://127.0.0.1:"))
+            && results[&allowed]
+                .as_str()
+                .is_some_and(|r| r.starts_with("HTTP/1.1 200 Connection Established | HTTP/1.1 "))
+            && results["blocked.invalid:443"].as_str().is_some_and(|r| {
+                r.starts_with("HTTP/1.1 403 Host Not On The Allow List | ")
+                    && r.contains("blocked.invalid is not on the allow list")
+            }),
+        "{probe:#?}"
     );
     Ok(())
 }

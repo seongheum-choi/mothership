@@ -24,7 +24,7 @@ impl Instance {
         key: &str,
         launch: &crate::agent::Launch,
     ) -> anyhow::Result<Confined> {
-        crate::host::codex_runner(&self.cfg, self.codex_bin(), key, launch)
+        crate::host::codex_runner(&self.cfg, self.codex_bin(), key, launch, &self.egress)
     }
 
     /// How long an agent may take to give its first output.

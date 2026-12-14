@@ -155,12 +155,14 @@ pub fn binaries(bin: &Path) -> Vec<PathBuf> {
 /// the session read. Its environment is a run's (see [`super::env`]), not mothership's, with
 /// the session's own `TMPDIR` from the turn, since `/tmp` is not writable and no other session's.
 /// Without `HOST_SANDBOX` there is none, and the turn fails rather than read the whole home.
-/// `bin` is `CODEX_BIN` as found on the agent's `PATH`, if it is.
+/// `bin` is `CODEX_BIN` as found on the agent's `PATH`, if it is. With the network limited to
+/// `allowed-domains`, `egress` is its way out.
 pub fn runner(
     cfg: &Config,
     bin: Option<PathBuf>,
     key: &str,
     launch: &Launch,
+    egress: &super::Egress,
 ) -> anyhow::Result<Confined> {
     let sandbox = (cfg.agent.host_sandbox.clone())
         .context("HOST_SANDBOX is not a file, so Codex cannot run confined to the session")?;
@@ -176,9 +178,10 @@ pub fn runner(
         &own,
         &own,
         Some(&codex),
+        egress,
     )
     .map_err(anyhow::Error::msg)?;
-    let env = super::env(&launch.settings, &launch.env);
+    let env = super::env(&launch.settings, &launch.env, egress);
     Ok(Confined {
         argv: prefix
             .into_iter()

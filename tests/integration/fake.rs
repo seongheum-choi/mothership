@@ -159,6 +159,11 @@ pub const CODEX_SCRIPT: &str = "codex-script.jsonl";
 /// appears next to `FAKE_LOG`.
 pub const CODEX_RELEASE: &str = "codex-release";
 
+/// While this file is next to `FAKE_LOG`, the fake codex first asks the proxy in `HTTPS_PROXY`
+/// for each `host:port` it lists, the way Codex reaches its API, and records how each went as
+/// an `egress` call.
+pub const EGRESS_PROBE: &str = "egress-probe";
+
 /// `codex exec --json [resume <id>] -`: reads the prompt from stdin to its end, records it with
 /// the argument list, then plays back the script. The thread id is `thread-<pid>` on a new
 /// thread and the resumed one otherwise.
@@ -185,6 +190,15 @@ pub fn codex() -> ExitCode {
     }));
     let thread = resume.unwrap_or_else(|| format!("thread-{pid}"));
     let log = std::path::PathBuf::from(std::env::var("FAKE_LOG").unwrap_or_default());
+    if let Ok(targets) = std::fs::read_to_string(log.with_file_name(EGRESS_PROBE)) {
+        let results: serde_json::Map<String, Value> = targets
+            .lines()
+            .map(|target| (target.to_string(), Value::from(probe(target))))
+            .collect();
+        record(
+            &json!({"tool": "egress", "proxy": std::env::var("HTTPS_PROXY").ok(), "results": results}),
+        );
+    }
     // A run mothership starts for a session: the final message goes to `-o`, as JSON when a
     // schema shapes it.
     if let Some(last) = args.windows(2).find(|w| w[0] == "-o").map(|w| w[1].clone()) {
@@ -226,6 +240,49 @@ pub fn codex() -> ExitCode {
         let _ = writeln!(out, "{line}").and_then(|()| out.flush());
     }
     ExitCode::SUCCESS
+}
+
+/// `CONNECT target` through `HTTPS_PROXY`, and once connected a `GET /` through the tunnel: the
+/// proxy's status line, and the host's after it.
+fn probe(target: &str) -> String {
+    use std::io::Read;
+    let Some(proxy) = std::env::var("HTTPS_PROXY")
+        .ok()
+        .and_then(|p| p.strip_prefix("http://").map(str::to_string))
+    else {
+        return "no HTTPS_PROXY".into();
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect(&proxy) else {
+        return format!("cannot connect to {proxy}");
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let _ = write!(
+        stream,
+        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"
+    );
+    let mut reader = std::io::BufReader::new(stream);
+    let mut status = String::new();
+    let _ = reader.read_line(&mut status);
+    let mut status = status.trim_end().to_string();
+    if status.starts_with("HTTP/1.1 200") {
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            line.clear();
+        }
+        let mut stream = reader.into_inner();
+        let _ = write!(
+            stream,
+            "GET / HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
+        );
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        status = format!("{status} | {}", answer.lines().next().unwrap_or_default());
+    } else {
+        let mut rest = String::new();
+        let _ = reader.read_to_string(&mut rest);
+        status = format!("{status} | {}", rest.lines().last().unwrap_or_default());
+    }
+    status
 }
 
 /// Asks mothership for `request` and waits for the answer file.

@@ -1,6 +1,6 @@
-# Hosts Bash may reach when this file is installed as <MOTHERSHIP_HOME>/allowed-domains
-# (see "Network" in the README). One host per line; `*.` matches any subdomain; `#` starts a
-# comment. mothership reads it at every turn.
+# Hosts Bash, Codex turns and host runs may reach when this file is installed as
+# <MOTHERSHIP_HOME>/allowed-domains (see "Network" in the README). One host per line; `*.` matches
+# any subdomain; `#` starts a comment. mothership reads it at every turn and every connection.
 #
 # Below is Claude Code on the web's "Trusted" default list, copied 2026-10-28 from
 # https://code.claude.com/docs/en/cloud-environments#default-allowed-domains. Add a
@@ -16,6 +16,11 @@ claude.com
 support.claude.com
 anthropic.com
 www.anthropic.com
+
+# OpenAI, for Codex turns and runs (not on Claude Code on the web's list)
+api.openai.com
+auth.openai.com
+chatgpt.com
 
 # Version control
 github.com

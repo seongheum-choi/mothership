@@ -47,6 +47,8 @@ pub struct Instance {
     tmp: TmpRoot,
     /// What `sandbox` runs start their containers through, and whether mothership started it.
     container_runtime: Arc<crate::host::Runtime>,
+    /// The proxy that holds host runs and Codex turns to `allowed-domains`.
+    egress: Arc<crate::host::Egress>,
     /// What each turn's agent gets fresh at its launch, which the composition root decides.
     turn_env: TurnEnv,
     /// The reply wrappers' directories: first on agents' `PATH`, and readable to them.
@@ -80,6 +82,7 @@ impl Instance {
                 cfg.agent.container_stop.clone(),
                 cfg.agent.container_idle,
             )),
+            egress: Arc::new(crate::host::Egress::start(&cfg)),
             cfg,
             live,
             store,
@@ -154,7 +157,7 @@ impl Instance {
         repo: &Repo,
         removed: &Path,
     ) {
-        crate::host::after_worktree_remove(&self.cfg, env, sid, repo, removed).await;
+        crate::host::after_worktree_remove(&self.cfg, &self.egress, env, sid, repo, removed).await;
     }
 
     /// Session `key`'s record, as the store has it now.

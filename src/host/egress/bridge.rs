@@ -1,0 +1,102 @@
+//! The bridge a restricted Linux run's outer bubblewrap starts in the run's network namespace:
+//! it listens on the namespace's loopback, hands each connection on to the proxy's Unix socket,
+//! which its mounts still reach, and runs the confined command beside it.
+
+use std::{
+    io,
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    os::unix::{net::UnixStream, process::ExitStatusExt},
+    path::Path,
+    process::{Command, ExitCode},
+};
+
+/// mothership's hidden subcommand that runs [`run`]:
+/// `mothership egress-bridge <socket> <port> -- <command>…`.
+pub const COMMAND: &str = "egress-bridge";
+
+/// Relays connections to `port` on the loopback to `socket` while `argv` runs, and exits as it
+/// did: with its code, or 128 and the signal that ended it.
+pub fn run(socket: &Path, port: u16, argv: &[String]) -> io::Result<ExitCode> {
+    let (program, rest) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::other("nothing to run"))?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || accept(&listener, &socket));
+    let status = Command::new(program).args(rest).status()?;
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|s| 128 + s))
+        .unwrap_or(1);
+    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+}
+
+fn accept(listener: &TcpListener, socket: &Path) {
+    for client in listener.incoming().filter_map(Result::ok) {
+        let socket = socket.to_path_buf();
+        std::thread::spawn(move || {
+            // A client whose proxy cannot be reached sees its connection closed.
+            if let Ok(proxy) = UnixStream::connect(&socket) {
+                relay(&client, &proxy);
+            }
+        });
+    }
+}
+
+/// Bytes both ways until each side has closed its half.
+fn relay(client: &TcpStream, proxy: &UnixStream) {
+    let (Ok(up_from), Ok(up_to)) = (client.try_clone(), proxy.try_clone()) else {
+        return;
+    };
+    let up = std::thread::spawn(move || {
+        let _ = io::copy(&mut &up_from, &mut &up_to);
+        let _ = up_to.shutdown(Shutdown::Write);
+    });
+    let _ = io::copy(&mut &*proxy, &mut &*client);
+    let _ = client.shutdown(Shutdown::Write);
+    let _ = up.join();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn relays_the_loopback_to_the_socket_while_the_command_runs() {
+        let dir = std::env::temp_dir().join(format!("mothership-bridge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("proxy.sock");
+        let proxy = match std::os::unix::net::UnixListener::bind(&socket) {
+            Ok(proxy) => proxy,
+            // Under an agent's own sandbox, which refuses Unix sockets.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                eprintln!("skipped: cannot make a Unix socket here: {e}");
+                return;
+            }
+            Err(e) => panic!("binding {}: {e}", socket.display()),
+        };
+        std::thread::spawn(move || {
+            let (mut s, _) = proxy.accept().unwrap();
+            let mut got = [0; 4];
+            s.read_exact(&mut got).unwrap();
+            s.write_all(&got.map(|b| b.to_ascii_uppercase())).unwrap();
+        });
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let script = format!(
+            "exec 3<>/dev/tcp/127.0.0.1/{port} && printf ping >&3 && read -r -n 4 got <&3 && \
+             [ \"$got\" = PING ] && exit 7"
+        );
+        // bash for its `/dev/tcp`; where there is none, only the exit code is checked.
+        let argv = if Path::new("/bin/bash").exists() {
+            ["/bin/bash", "-c", &script].map(String::from).to_vec()
+        } else {
+            ["/bin/sh", "-c", "exit 7"].map(String::from).to_vec()
+        };
+        assert_eq!(run(&socket, port, &argv).unwrap(), ExitCode::from(7));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

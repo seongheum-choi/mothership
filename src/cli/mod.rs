@@ -32,6 +32,13 @@ pub enum Command {
     Serve,
     Help,
     Session(Session),
+    /// Not for people: what a restricted Linux run starts in its network namespace (see
+    /// [`crate::host::egress_bridge`]).
+    EgressBridge {
+        socket: std::path::PathBuf,
+        port: u16,
+        argv: Vec<String>,
+    },
 }
 
 /// What `mothership session` asks the running instance.
@@ -46,6 +53,17 @@ impl Command {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Option<Self> {
         let args: Vec<String> = args.into_iter().collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        // Before `--help`, which the confined command's own arguments may hold.
+        if let [bridge, socket, port, "--", argv @ ..] = args.as_slice()
+            && *bridge == crate::host::EGRESS_BRIDGE
+            && !argv.is_empty()
+        {
+            return Some(Self::EgressBridge {
+                socket: socket.into(),
+                port: port.parse().ok()?,
+                argv: argv.iter().map(ToString::to_string).collect(),
+            });
+        }
         if args.iter().any(|a| matches!(*a, "-h" | "--help")) {
             return Some(Self::Help);
         }
@@ -141,6 +159,20 @@ mod tests {
         for args in [&["--help"][..], &["-h"], &["help"], &["session", "--help"]] {
             assert_eq!(parse(args), Some(Command::Help), "{args:?}");
         }
+    }
+
+    #[test]
+    fn reads_the_egress_bridge() {
+        assert_eq!(
+            parse(&["egress-bridge", "/s", "3128", "--", "sh", "--help"]),
+            Some(Command::EgressBridge {
+                socket: "/s".into(),
+                port: 3128,
+                argv: vec!["sh".into(), "--help".into()],
+            })
+        );
+        assert_eq!(parse(&["egress-bridge", "/s", "x", "--", "sh"]), None);
+        assert_eq!(parse(&["egress-bridge", "/s", "3128", "--"]), None);
     }
 
     #[test]
