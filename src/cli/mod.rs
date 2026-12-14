@@ -1,8 +1,10 @@
 //! The command line: running the service, or asking the instance already running in
 //! `MOTHERSHIP_HOME` about Linear agent sessions through its control socket.
 
-use crate::control::{Answer, Request};
+pub mod control;
+
 use anyhow::{Context, Result, bail};
+use control::{Answer, Request};
 use std::{
     io::{IsTerminal, Read, Write},
     net::Shutdown,
@@ -103,7 +105,7 @@ pub fn session(command: Session) -> Result<ExitCode> {
 }
 
 fn ask(request: &Request) -> Result<String> {
-    let path = crate::control::socket(&crate::config::home()?);
+    let path = control::socket(&crate::config::home()?);
     let mut stream = UnixStream::connect(&path)
         .with_context(|| format!("no running mothership answers on {}", path.display()))?;
     stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;

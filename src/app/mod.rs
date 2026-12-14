@@ -128,8 +128,8 @@ impl App {
     }
 
     /// What the control socket's requests get.
-    pub fn control(&self) -> crate::control::Control {
-        crate::control::Control {
+    pub fn control(&self) -> crate::cli::control::Control {
+        crate::cli::control::Control {
             linear: Arc::clone(&self.linear_surface),
             turns: Arc::clone(&self.linear),
             instance: Arc::clone(&self.instance),
