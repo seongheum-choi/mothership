@@ -1,7 +1,7 @@
 //! Host runs: what a session asks for in `MOTHERSHIP_RUNS`, run outside its sandbox.
 
 use crate::{
-    fake::{HOLD, HOST_COMMAND, HOST_GIT, HOST_RUN, RELEASE},
+    fake::{EGRESS_PROBE, HOLD, HOST_COMMAND, HOST_GIT, HOST_RUN, RELEASE},
     harness::{Ctx, Harness, Setup, eventually, eventually_within, exited, git},
     scenarios::{Scenario, argv, body, created, flag, issue, prompted, scenarios, stop, thoughts},
 };
@@ -11,6 +11,7 @@ use std::{path::Path, time::Duration};
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
     host_run_answers_a_codex_request,
+    host_run_reaches_only_allowed_domains,
     host_run_dies_with_the_turn,
     host_run_runs_a_repository_command,
     host_run_rebases_onto_a_changed_claude_dir,
@@ -19,6 +20,56 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
 /// How long to wait for what a host run does: a turn's start, the watcher's poll of up to a
 /// second and two more starts of this test binary, which under load outlast the usual 15s.
 const HOST_RUN_PATIENCE: Duration = Duration::from_secs(30);
+
+/// With `<home>/allowed-domains` there, a host run connects only to localhost and goes out
+/// through mothership's egress proxy, which lets it reach a host on the list and refuses one
+/// that is not, saying why. Without the file, a run gets neither.
+async fn host_run_reaches_only_allowed_domains(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let allowed = h.mock.url.replace("http://127.0.0.1", "localhost");
+    std::fs::write(
+        h.dir.join(EGRESS_PROBE),
+        format!("{allowed}\nblocked.invalid:443\n"),
+    )?;
+    for (n, listed) in [(31, false), (32, true)] {
+        if listed {
+            std::fs::write(h.home.join(".mothership/allowed-domains"), "localhost\n")?;
+        }
+        let issue = issue(n, "Review it.");
+        h.mock.add_issue(&issue);
+        let session = format!("s{n}");
+        let prompt = format!("check {HOST_RUN}");
+        ensure!(h.linear(created(&session, &issue, &prompt)).await? == 200);
+        h.activity_within(HOST_RUN_PATIENCE, &session, "response", 1)
+            .await?;
+    }
+
+    let sandbox = h.calls("sandbox-exec");
+    let probe = h.calls("egress");
+    ensure!(
+        sandbox.len() == 2 && probe.len() == 2,
+        "{sandbox:#?} {probe:#?}"
+    );
+    let rule = "(deny network-outbound (remote ip \"*:*\"))";
+    let restricted = |i: usize| {
+        sandbox[i]["profile"]
+            .as_str()
+            .is_some_and(|p| p.contains(rule))
+    };
+    ensure!(!restricted(0) && restricted(1), "{sandbox:#?}");
+    ensure!(probe[0]["proxy"].is_null(), "{probe:#?}");
+    let results = &probe[1]["results"];
+    ensure!(
+        results[&allowed]
+            .as_str()
+            .is_some_and(|r| r.starts_with("HTTP/1.1 200 Connection Established | HTTP/1.1 "))
+            && results["blocked.invalid:443"]
+                .as_str()
+                .is_some_and(|r| r.contains("blocked.invalid is not on the allow list")),
+        "{probe:#?}"
+    );
+    Ok(())
+}
 
 /// A Codex run the agent asks for in `MOTHERSHIP_RUNS` runs under `HOST_SANDBOX` with a profile
 /// made from the session's rules, Codex's own sandbox off, in the worktree; the answer lands

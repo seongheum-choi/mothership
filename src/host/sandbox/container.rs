@@ -209,6 +209,7 @@ mod tests {
             settings: Value::Null,
             codex_settings: Value::Null,
             env: vec![("SESSION_SECRET".into(), "s3cret".into())],
+            egress: std::sync::Arc::new(crate::host::Egress::off()),
             commands: std::collections::BTreeMap::new(),
             codex: PathBuf::from("codex"),
             codex_home: CodexHome {

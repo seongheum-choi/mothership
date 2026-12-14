@@ -45,7 +45,7 @@ enum Access {
 ///
 /// Mounts follow links, so each path counts as resolved, and a rule naming nothing that
 /// exists has nothing to mount. The network stays open, as under Claude Code's sandbox with
-/// `bypassPermissions`.
+/// `bypassPermissions`, unless `allowed-domains` limits it (see [`super::Egress::confine`]).
 // shortcut: rules with globs are skipped, and protected names and `.git`s are found only
 // `DEPTH` levels deep and only when they exist, so a run may create a missing `.envrc`; expand
 // globs and watch for new names (fanotify) once a mode or a repository needs them.

@@ -207,23 +207,36 @@ pub fn dotenv_stops(state: &Path, dirs: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Limits Bash's network to the hosts in `<state>/allowed-domains`, one per line with `#`
-/// comments, when that file exists; read per turn, so adding a host needs no restart. Without
-/// the file, `bypassPermissions` lets Bash reach any host through the sandbox's proxy. An
-/// unreadable file allows no host rather than every one.
+/// Limits Bash's network to the hosts in `<state>/allowed-domains` when that file exists (see
+/// [`allowed_hosts`]); read per turn, so adding a host needs no restart. Without the file,
+/// `bypassPermissions` lets Bash reach any host through the sandbox's proxy. The same settings
+/// hold what mothership runs for the session to the list (see [`network_restricted`]).
 pub fn restrict_network(settings: &mut Value, state: &Path) {
-    let file = allowed_domains(state);
-    let domains = match std::fs::read_to_string(&file) {
-        Ok(text) => parse_domains(&text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-        Err(err) => {
-            tracing::warn!("cannot read {}, allowing no host: {err}", file.display());
-            Vec::new()
-        }
+    let Some(domains) = allowed_hosts(state) else {
+        return;
     };
     let network = &mut settings["sandbox"]["network"];
     network["strictAllowlist"] = json!(true);
     network["allowedDomains"] = json!(domains);
+}
+
+/// Whether [`restrict_network`] limited `settings` to the allowed hosts.
+pub fn network_restricted(settings: &Value) -> bool {
+    settings["sandbox"]["network"]["strictAllowlist"] == true
+}
+
+/// The hosts in `<state>/allowed-domains`, one per line with `#` comments; `None` without the
+/// file. An unreadable file allows no host rather than every one.
+pub fn allowed_hosts(state: &Path) -> Option<Vec<String>> {
+    let file = allowed_domains(state);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Some(parse_domains(&text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            tracing::warn!("cannot read {}, allowing no host: {err}", file.display());
+            Some(Vec::new())
+        }
+    }
 }
 
 pub fn allowed_domains(state: &Path) -> PathBuf {
@@ -266,6 +279,7 @@ mod tests {
         assert_eq!(network["strictAllowlist"], true);
         assert_eq!(network["allowedDomains"], json!(["github.com"]));
         assert_eq!(network["allowLocalBinding"], true);
+        assert!(network_restricted(&strict) && !network_restricted(&open));
         std::fs::remove_dir_all(&state).unwrap();
     }
 

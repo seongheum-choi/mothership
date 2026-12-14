@@ -28,6 +28,9 @@ fn main() -> Result<ExitCode> {
         Some(cli::Command::Serve) => serve().map(|()| ExitCode::SUCCESS),
         Some(cli::Command::Session(session)) => cli::session(session),
         Some(cli::Command::Help) => Ok(cli::usage(true)),
+        Some(cli::Command::EgressBridge { socket, port, argv }) => {
+            host::egress_bridge(&socket, port, &argv).context("egress bridge")
+        }
         None => Ok(cli::usage(false)),
     }
 }
@@ -58,12 +61,7 @@ async fn serve() -> Result<()> {
         );
     }
     let allowlist = config::sandbox::allowed_domains(&app.cfg.home);
-    if allowlist.exists() {
-        tracing::warn!(
-            "allowed-domains limits only Claude Code's Bash: Codex turns and host runs still \
-             reach any host"
-        );
-    } else {
+    if !allowlist.exists() {
         tracing::warn!(
             "{} is missing: Claude Code's Bash, like Codex turns and host runs, may reach any \
              host, so an agent turned by a prompt injection can send out what it reads; \

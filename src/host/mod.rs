@@ -9,6 +9,7 @@ mod after_remove;
 mod bwrap;
 mod codex;
 mod command;
+mod egress;
 mod files;
 mod git;
 mod process;
@@ -21,6 +22,7 @@ mod watch;
 pub use after_remove::after_worktree_remove;
 pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
+pub use egress::{COMMAND as EGRESS_BRIDGE, Egress, bridge as egress_bridge};
 pub use git::prompt as git_prompt;
 pub use git::{GitRuns, MiseInstall, broken_marker, refuse_broken};
 pub use sandbox::Runtime;
@@ -65,6 +67,8 @@ pub struct Host {
     pub codex_settings: Value,
     /// See [`env()`].
     pub env: Vec<(String, String)>,
+    /// What lets a run restricted to `allowed-domains` reach the hosts on it.
+    pub egress: Arc<Egress>,
     /// The repository's `commands`, by name.
     pub commands: BTreeMap<String, String>,
     /// `CODEX_BIN`, as found on the agent's `PATH`.
@@ -137,8 +141,9 @@ pub fn codex_home(cfg: &Config) -> PathBuf {
 }
 
 /// A run's environment: the agent's, less what `settings` hide from Bash (the Claude Code
-/// login) and [`SOCKETS`], over a few basics of mothership's own; nothing else of mothership's.
-pub fn env(settings: &Value, agent: &[(String, String)]) -> Vec<(String, String)> {
+/// login) and [`SOCKETS`], over a few basics of mothership's own, and the proxy `egress` names
+/// when `settings` limit the network; nothing else of mothership's.
+pub fn env(settings: &Value, agent: &[(String, String)], egress: &Egress) -> Vec<(String, String)> {
     let hidden: Vec<&str> = settings["sandbox"]["credentials"]["envVars"]
         .as_array()
         .into_iter()
@@ -151,6 +156,7 @@ pub fn env(settings: &Value, agent: &[(String, String)]) -> Vec<(String, String)
         .filter_map(|k| Some(((*k).to_string(), std::env::var(k).ok()?)))
         .chain(agent.iter().cloned())
         .filter(|(k, _)| !hidden.contains(&k.as_str()) && !SOCKETS.contains(&k.as_str()))
+        .chain(egress.env(settings))
         .collect()
 }
 
@@ -158,7 +164,12 @@ pub fn env(settings: &Value, agent: &[(String, String)]) -> Vec<(String, String)
 /// also write `/dev`, `own` and, for Codex, Codex's state in its home. `session` is the
 /// session's directory, which mothership watches for requests, so the run may not replace it. Not the shared temporary
 /// directories, where one run could reach another's files or plant some for unconfined tools.
-/// bubblewrap does not start at all where there is no seccomp filter.
+/// bubblewrap does not start at all where there is no seccomp filter. When `settings` limit the
+/// network, `egress`'s proxy is its only way out (see [`Egress::confine`]).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate part of the run's rules"
+)]
 pub fn confinement(
     sandbox: &str,
     filter: &Path,
@@ -167,18 +178,26 @@ pub fn confinement(
     own: &Path,
     session: &Path,
     codex: Option<&CodexHome>,
+    egress: &Egress,
 ) -> Result<Vec<String>, String> {
     let mut workspace = vec![cwd.to_path_buf()];
     workspace.extend(crate::config::sandbox::workspace_clone_git(cwd));
-    if Path::new(sandbox).file_name() == Some("bwrap".as_ref()) {
+    let argv = if is_bwrap(sandbox) {
         seccomp::filter().ok_or("no seccomp filter for this architecture")?;
         let args = bwrap::args(settings, &workspace, own, codex);
-        return Ok(seccomp::wrapped(sandbox, filter, args));
-    }
-    let mut always = seatbelt::subpath(Path::new("/dev"));
-    always.extend(codex.map_or_default(|c| codex::home_writes(&c.home)));
-    let profile = seatbelt::profile(settings, &workspace, &always, own, session);
-    Ok(vec![sandbox.into(), "-p".into(), profile])
+        seccomp::wrapped(sandbox, filter, args)
+    } else {
+        let mut always = seatbelt::subpath(Path::new("/dev"));
+        always.extend(codex.map_or_default(|c| codex::home_writes(&c.home)));
+        let profile = seatbelt::profile(settings, &workspace, &always, own, session);
+        vec![sandbox.into(), "-p".into(), profile]
+    };
+    egress.confine(sandbox, settings, argv)
+}
+
+/// Whether `HOST_SANDBOX` is bubblewrap, by its file name; Seatbelt's `sandbox-exec` otherwise.
+fn is_bwrap(sandbox: &str) -> bool {
+    Path::new(sandbox).file_name() == Some("bwrap".as_ref())
 }
 
 impl Host {
@@ -198,6 +217,7 @@ impl Host {
             run_dir,
             &self.runs,
             codex,
+            &self.egress,
         )
     }
 
@@ -251,6 +271,7 @@ mod tests {
                 &own,
                 &own,
                 Some(&codex),
+                &Egress::off(),
             )
             .unwrap()
         };
