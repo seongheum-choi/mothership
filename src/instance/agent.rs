@@ -2,9 +2,12 @@
 //! session's directories (its temporary one is `tmp.rs`'s).
 
 use super::Instance;
-use crate::sandbox;
+use crate::{agent::Confined, sandbox};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// An agent's `--settings`, and the same rules for what mothership runs on its behalf.
 #[derive(Clone)]
@@ -14,6 +17,38 @@ pub struct Settings {
 }
 
 impl Instance {
+    /// The confined command session `key`'s Codex turn of `launch` starts with (see
+    /// [`crate::host::codex_runner`]).
+    pub fn codex_runner(
+        &self,
+        key: &str,
+        launch: &crate::agent::Launch,
+    ) -> anyhow::Result<Confined> {
+        crate::host::codex_runner(&self.cfg, self.codex_bin(), key, launch)
+    }
+
+    /// How long an agent may take to give its first output.
+    pub fn start_timeout(&self) -> Duration {
+        self.cfg.agent.start_timeout
+    }
+
+    /// How long an agent that answered may keep running for its background tasks.
+    pub fn background_timeout(&self) -> Duration {
+        self.cfg.agent.background_timeout
+    }
+
+    /// The plugin directories every agent loads, which it may read.
+    pub fn plugin_dirs(&self) -> Vec<PathBuf> {
+        self.cfg.plugin_dirs()
+    }
+
+    /// The MCP configs session `key`'s agent gets: the Linear proxy's, then `MCP_CONFIGS`.
+    pub fn mcp_configs(&self, key: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let mut configs = vec![super::mcp::config(&self.cfg, key)?];
+        configs.extend(self.cfg.mcp_configs.iter().cloned());
+        Ok(configs)
+    }
+
     /// Environment every agent process gets: the `MOTHERSHIP_*` markers so hooks and skills know
     /// where they run, plus the `AGENT_ENV` keys resolved from the environment or `<home>/.env`.
     /// With GitHub feedback or Gerrit on, `gh-reply` and `gerrit-reply` come first on `PATH`;

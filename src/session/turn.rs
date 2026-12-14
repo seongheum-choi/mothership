@@ -140,7 +140,7 @@ impl<S: Surface> Turn<'_, S> {
             tracing::warn!("[{key}] {text}");
             surface.update(key, Update::thought(text)).await;
             launch.runner = Runner::Codex;
-            launch.resume = (instance.store.session(key)).and_then(|r| r.resume(Runner::Codex));
+            launch.resume = (instance.session(key)).and_then(|r| r.resume(Runner::Codex));
             self.drive(launch, &mut prompt, tickets, rx, queued, progress)
                 .await?;
         }
@@ -148,64 +148,19 @@ impl<S: Surface> Turn<'_, S> {
     }
 }
 
-/// The session's directory for this turn: its progress file, its temporary directory (`TMPDIR`
-/// and `CLAUDE_CODE_TMPDIR`, so no session reads another's temporary files) and the runs it may
-/// ask for, named to the agent in `launch`'s environment, with a [`host::Watch`] serving those
-/// runs.
+/// The session's directory for this turn: its progress file and temporary directory, named to
+/// the agent in `launch`'s environment, with a [`host::Watch`] serving the runs it asks for.
 fn prepare(
     instance: &Instance,
     key: &str,
     launch: &mut Launch,
 ) -> Result<(ProgressTail, host::Watch)> {
-    let dir = instance.cfg.session_dir(key);
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
-        // The progress file of the layout before session directories.
-        std::fs::remove_file(&dir)?;
-    }
-    let marker = host::broken_marker(&instance.cfg.home, &launch.cwd);
-    host::refuse_broken(&marker).map_err(anyhow::Error::msg)?;
-    let tmp = instance.tmp.create(key)?;
-    // After `AGENT_ENV`, so a shared `TMPDIR` from `.env` is overridden.
-    for var in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
-        launch.env.push((var.into(), tmp.display().to_string()));
-    }
-    let progress_file = dir.join("progress.log");
+    let progress_file = instance.turn_dir(key, launch)?.join("progress.log");
     let progress = ProgressTail::create(&progress_file)?;
     launch.env.push((
         "MOTHERSHIP_PROGRESS_FILE".into(),
         progress_file.display().to_string(),
     ));
-    if instance.cfg.agent.host_sandbox.is_some() {
-        launch
-            .env
-            .push(("MOTHERSHIP_RUNS".into(), dir.display().to_string()));
-    }
-    let host = host::Host {
-        runs: dir,
-        run_root: host::run_root(&instance.cfg.home),
-        progress: progress.handle()?,
-        cwd: launch.cwd.clone(),
-        env: host::env(&launch.settings, &launch.env),
-        settings: launch.settings.clone(),
-        codex_settings: launch.host_settings.clone(),
-        commands: launch.commands.clone(),
-        sandbox_image: launch.sandbox_image.clone(),
-        sandbox_limits: launch.sandbox_limits.clone(),
-        mise: (launch.git.as_ref())
-            .and_then(|g| crate::repos::owning(&instance.repos(), &g.clone).cloned())
-            .and_then(|repo| {
-                let (cfg, bin) = (&instance.cfg, &instance.cfg.agent.mise_bin);
-                let git_env = crate::config::git_credentials::git_env(cfg.gerrit.as_ref());
-                host::MiseInstall::of(&cfg.home, bin, git_env, &instance.store, &repo)
-            }),
-        git: host::GitRuns::new(launch.git.clone(), marker),
-        container_runtime: Arc::clone(&instance.container_runtime),
-        codex: instance
-            .codex_bin()
-            .unwrap_or_else(|| instance.cfg.agent.codex_bin.clone().into()),
-        codex_home: host::CodexHome::of(&instance.cfg, key),
-        // Without one, a request still gets an answer: the error that the sandbox cannot start.
-        sandbox: instance.cfg.agent.host_sandbox.clone().unwrap_or_default(),
-    };
-    Ok((progress, host::watch(key.to_string(), host)))
+    let host = instance.host_runs(key, launch, progress.handle()?);
+    Ok((progress, host))
 }

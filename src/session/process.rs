@@ -44,12 +44,7 @@ impl<S: Surface> Turn<'_, S> {
         let pinned = launch.pinned;
         let can_switch = runner == Runner::Claude && !pinned && instance.codex_installed();
         let codex = match runner {
-            Runner::Codex => Some(crate::host::codex_runner(
-                &instance.cfg,
-                instance.codex_bin(),
-                key,
-                &launch,
-            )?),
+            Runner::Codex => Some(instance.codex_runner(key, &launch)?),
             Runner::Claude => None,
         };
         let mut agent = Agent::spawn(&instance.claude_bin(), &launch, codex)?;
@@ -58,11 +53,11 @@ impl<S: Surface> Turn<'_, S> {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         // An agent blocked before its first output (a macOS privacy dialog under launchd) would
         // otherwise hold the session silently forever.
-        let start_timeout = instance.cfg.agent.start_timeout;
+        let start_timeout = instance.start_timeout();
         let start_deadline = tokio::time::sleep(start_timeout);
         tokio::pin!(start_deadline);
         let mut started = false;
-        let mut background = Background::new(instance.cfg.agent.background_timeout);
+        let mut background = Background::new(instance.background_timeout());
         // The background tasks the agent last said it runs.
         let mut live = 0;
         let mut answers = Answers::default();
@@ -77,11 +72,11 @@ impl<S: Surface> Turn<'_, S> {
                         match event {
                             Event::Started { session_id } => {
                                 started = true;
-                                instance.store.upsert_session(key, |rec| rec.set_resume(runner, session_id));
+                                instance.upsert_session(key, |rec| rec.set_resume(runner, session_id));
                             }
                             Event::Limited { resets_at } => {
                                 if let Some(at) = resets_at {
-                                    instance.store.note_claude_limit(at);
+                                    instance.note_claude_limit(at);
                                 }
                                 limited = Some(resets_at);
                             }
