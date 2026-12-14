@@ -10,7 +10,7 @@ pub enum Request {
     Codex(CodexRun),
     /// One of the repository's `commands`, by name.
     Command(String),
-    /// A command in a disposable container: see [`super::container`].
+    /// A command in a disposable container: see [`super::sandbox`].
     Sandbox(super::sandbox::SandboxRun),
     /// A rebase or reset that may change `.claude/`: see [`super::git`].
     Git(super::git::Op),

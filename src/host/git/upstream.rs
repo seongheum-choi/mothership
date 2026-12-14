@@ -3,7 +3,8 @@
 //! run must leave. The workspace's clone cannot vouch for any of it: the session writes its
 //! refs, its objects, its commit graph and its `shallow` file.
 
-use super::{TIMEOUT, rebuild::Files};
+use super::rebuild::Files;
+use crate::host::TIMEOUT;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,

@@ -3,11 +3,10 @@
 //! running the command in it within its time limit, copying out only the files the request
 //! names, and removing it however the run ends.
 
-use super::{
+use super::{SandboxRun, run_args, runtime::RUNTIME_ENV};
+use crate::host::{
     Host, files,
     process::{drained, keep_end, tail},
-    runtime::RUNTIME_ENV,
-    sandbox::{SandboxRun, run_args},
 };
 use serde_json::{Map, Value, json};
 use std::{process::Stdio, time::Duration};
@@ -25,7 +24,11 @@ const SCRIPT: &str = "mkdir -p \"$HOME\" \"$TMPDIR\" \"$XDG_CACHE_HOME\" || exit
 impl Host {
     /// Runs `run`'s command in a fresh container and promotes its artifacts next to request
     /// `id`. An error means it could not run at all.
-    pub(super) async fn sandbox(&self, id: &str, run: &SandboxRun) -> Result<Value, String> {
+    pub(in crate::host) async fn sandbox(
+        &self,
+        id: &str,
+        run: &SandboxRun,
+    ) -> Result<Value, String> {
         let image = self.sandbox_image.as_deref().ok_or(
             "this repository has no `sandbox_image` in repos.json, so nothing runs in a sandbox",
         )?;
