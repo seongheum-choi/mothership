@@ -370,6 +370,28 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// A host run gets the credentials directory hidden like any other `Read` deny.
+    #[test]
+    fn hides_the_credentials_directory() {
+        let d = tree("creds");
+        let creds = d.join("credentials");
+        std::fs::create_dir_all(&creds).unwrap();
+        let paths = crate::config::sandbox::Paths {
+            read: vec![],
+            write: vec![],
+            skip_deny: vec![],
+            hidden: vec![creds.clone()],
+        };
+        let made = crate::config::sandbox::settings(&d, &d, &d.join("ws"), &[], &[], &paths);
+        let made = args(&made, &[d.join("ws")], &d.join("sess"), None);
+        let creds = creds.display().to_string();
+        assert!(
+            made.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == creds),
+            "{made:?}"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn reads_rule_targets() {
         assert_eq!(target("Read(//h/.ssh/**)", "Read"), Some("/h/.ssh".into()));

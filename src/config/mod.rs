@@ -1,7 +1,7 @@
-//! Settings, read from the process environment and `<home>/.env` (the environment wins), and
-//! the repository list, runner and model defaults that are reloaded while running (`reload.rs`);
-//! the repositories (`repos/`) and working modes (`modes/`) under `<home>`, and the sandbox rules
-//! and ingress tunnel made from the settings.
+//! Settings, read from the process environment, systemd credentials and `<home>/.env`, the first
+//! that has a key winning, and the repository list, runner and model defaults that are reloaded
+//! while running (`reload.rs`); the repositories (`repos/`) and working modes (`modes/`) under
+//! `<home>`, and the sandbox rules and ingress tunnel made from the settings.
 
 pub mod git_credentials;
 mod model;
@@ -225,8 +225,9 @@ fn home_of(user_home: &Path) -> PathBuf {
     std::env::var("MOTHERSHIP_HOME").map_or_else(|_| user_home.join(".mothership"), PathBuf::from)
 }
 
-/// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`; each session adds its own directory
-/// under the progress directory (see [`Config::session_dir`]).
+/// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`, and the credentials directory to
+/// hide; each session adds its own directory under the progress directory (see
+/// [`Config::session_dir`]).
 fn sandbox_paths(vars: &Vars, user_home: &Path) -> Result<sandbox::Paths> {
     type Parse = fn(&str, Option<&str>, &Path) -> Result<Vec<PathBuf>>;
     let setting = |key: &str, parse: Parse| parse(key, vars.get(key).as_deref(), user_home);
@@ -234,6 +235,11 @@ fn sandbox_paths(vars: &Vars, user_home: &Path) -> Result<sandbox::Paths> {
         read: setting("SANDBOX_READ", parse_paths)?,
         write: setting("SANDBOX_WRITE", parse_paths)?,
         skip_deny: setting("SANDBOX_SKIP_DENY", parse_home_entries)?,
+        hidden: vars
+            .credentials_dir()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect(),
     })
 }
 

@@ -18,12 +18,15 @@ pub struct Paths {
     /// Code touch the folder, which raises a privacy dialog that blocks an unapproved
     /// background agent forever.
     pub skip_deny: Vec<PathBuf>,
+    /// `$CREDENTIALS_DIRECTORY`: denied to read whatever else allows it, as it holds the
+    /// instance's secrets like `.env` does.
+    pub hidden: Vec<PathBuf>,
 }
 
 /// Claude Code settings that deny reads of every home entry not on the way to `workspace`,
-/// `readable`, `paths.read`, `paths.write` or `paths.skip_deny`, deny edits of everything in
-/// `state` (`MOTHERSHIP_HOME`) but `workspace` and `paths.write`, and run Bash in Claude
-/// Code's OS sandbox.
+/// `readable`, `paths.read`, `paths.write` or `paths.skip_deny` and of `paths.hidden`, deny
+/// edits of everything in `state` (`MOTHERSHIP_HOME`) but `workspace` and `paths.write`, and
+/// run Bash in Claude Code's OS sandbox.
 ///
 /// For each directory from `home` down to an allowed path, siblings that lead nowhere
 /// allowed get a `Read` deny rule; an allowed path's own subtree stays open. The rules stop
@@ -58,6 +61,7 @@ pub fn settings(
         .cloned()
         .collect();
     let mut deny = deny_rules(home, &allowed, READ);
+    deny.extend((paths.hidden.iter()).map(|path| format!("{READ}(/{}/**)", path.display())));
     deny.extend(deny_rules(state, &writable, EDIT));
     if let (Some(clone_git), Some(git_dir)) = (&clone_git, &git_dir) {
         deny.extend(git_dir_rules(clone_git, git_dir));
@@ -368,6 +372,7 @@ mod tests {
             read: vec![],
             write: vec![own.clone()],
             skip_deny: vec![],
+            hidden: vec![],
         };
         let made = settings(&home, &state, &state.join("worktrees/A"), &[], &[], &paths);
         let deny: Vec<String> =
@@ -395,6 +400,7 @@ mod tests {
             read: dotenv_stops(&state, &[state.join("worktrees")]),
             write: vec![state.join("progress/s")],
             skip_deny: vec![],
+            hidden: vec![],
         };
         let dotenv = state.join(".env").display().to_string();
         for workspace in ["worktrees/A", "zulip-workspaces/z"] {
@@ -416,6 +422,34 @@ mod tests {
                     .any(|r| r.starts_with("Read(") && r.contains("worktrees/.env"))
             );
         }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// systemd's `$CREDENTIALS_DIRECTORY` holds the same secrets as `.env`, outside home
+    /// (`/run/user/<uid>/credentials/<unit>`). It is denied even when a `SANDBOX_READ` path
+    /// would open it.
+    #[test]
+    fn denies_reading_the_credentials_directory() {
+        let home =
+            std::env::temp_dir().join(format!("mothership-sandbox-creds-{}", std::process::id()));
+        let state = home.join(".mothership");
+        let creds = home.join("run/credentials/mothership.service");
+        std::fs::create_dir_all(state.join("worktrees/A")).unwrap();
+        std::fs::create_dir_all(&creds).unwrap();
+        std::fs::write(creds.join("GH_TOKEN"), "secret").unwrap();
+        let paths = Paths {
+            read: vec![home.join("run")],
+            write: vec![],
+            skip_deny: vec![],
+            hidden: vec![creds.clone()],
+        };
+        let made = settings(&home, &state, &state.join("worktrees/A"), &[], &[], &paths);
+        let deny: Vec<String> =
+            serde_json::from_value(made["permissions"]["deny"].clone()).unwrap();
+        assert!(
+            deny.contains(&format!("Read(/{}/**)", creds.display())),
+            "{deny:?}"
+        );
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -447,6 +481,7 @@ mod tests {
             read: vec![],
             write: vec![],
             skip_deny: vec![],
+            hidden: vec![],
         };
 
         let made = settings(
