@@ -7,7 +7,7 @@ use anyhow::Result;
 use std::{
     fs::{File, OpenOptions},
     os::unix::fs::FileExt,
-    path::PathBuf,
+    path::Path,
 };
 
 /// Turns agent events into surface updates. The newest text is held back because the
@@ -66,27 +66,22 @@ impl Relay {
 /// its directory, and a link put in the file's place must not make mothership read or write
 /// something else.
 pub(super) struct ProgressTail {
-    pub(super) path: PathBuf,
     file: File,
     offset: u64,
 }
 
 impl ProgressTail {
-    pub(super) fn create(path: PathBuf) -> Result<Self> {
+    pub(super) fn create(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        crate::store::remove_if_present(&path)?;
+        crate::store::remove_if_present(path)?;
         let file = OpenOptions::new()
             .read(true)
             .append(true)
             .create_new(true)
-            .open(&path)?;
-        Ok(Self {
-            path,
-            file,
-            offset: 0,
-        })
+            .open(path)?;
+        Ok(Self { file, offset: 0 })
     }
 
     /// Another handle on the same file, appending: for what mothership reports itself.
@@ -167,7 +162,7 @@ mod tests {
     #[test]
     fn progress_tail_returns_only_complete_new_lines() {
         let path = std::env::temp_dir().join(format!("mothership-progress-{}", std::process::id()));
-        let mut tail = ProgressTail::create(path.clone()).unwrap();
+        let mut tail = ProgressTail::create(&path).unwrap();
         std::fs::write(&path, "phase: build\nhalf").unwrap();
         assert_eq!(tail.read_new(), vec!["phase: build"]);
         std::fs::write(&path, "phase: build\nhalf done\n").unwrap();

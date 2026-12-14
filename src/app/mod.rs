@@ -24,6 +24,8 @@ pub struct App {
     pub http: reqwest::Client,
     /// The instance's store.
     pub store: Arc<Store>,
+    /// The repository list and model defaults, reloaded when their files change.
+    pub live: Arc<Live>,
     /// What every turn gets, which each surface's [`Registry`] holds too.
     pub instance: Arc<Instance>,
     pub linear: Arc<Registry<Linear>>,
@@ -97,6 +99,7 @@ impl App {
             cfg,
             http,
             store,
+            live,
             instance,
             linear,
             zulip,

@@ -18,9 +18,13 @@ impl Vars {
         Self { file, file_path }
     }
 
-    /// The entries of `<home>/.env` as written, without the environment.
-    pub(super) fn file(&self) -> &HashMap<String, String> {
-        &self.file
+    /// Keys added, removed or changed in `<home>/.env` since `old` read it, sorted, leaving out
+    /// `hot` ones and those the process environment sets, since the environment wins over the
+    /// file.
+    pub(super) fn changed_since(&self, old: &Self, hot: &[&str]) -> Vec<String> {
+        changed_keys(&old.file, &self.file, hot, |key| {
+            std::env::var_os(key).is_some()
+        })
     }
 
     pub(super) fn get(&self, key: &str) -> Option<String> {
@@ -69,6 +73,26 @@ impl Vars {
             })
             .collect()
     }
+}
+
+/// Keys added, removed or changed between two readings of `.env`, sorted, leaving out `hot`
+/// ones and those `overridden` says the environment sets.
+fn changed_keys(
+    old: &HashMap<String, String>,
+    new: &HashMap<String, String>,
+    hot: &[&str],
+    overridden: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut keys: Vec<String> = old
+        .keys()
+        .chain(new.keys())
+        .filter(|key| old.get(*key) != new.get(*key))
+        .filter(|key| !hot.contains(&key.as_str()) && !overridden(key))
+        .cloned()
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 /// A CLI setting is a name looked for on `PATH` or an absolute path, `~/` standing for the
@@ -180,8 +204,51 @@ fn parse_env(text: &str) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_cli, last_value, parse_env, parse_home_entries, parse_list, parse_paths};
-    use std::path::{Path, PathBuf};
+    use super::{
+        changed_keys, check_cli, last_value, parse_env, parse_home_entries, parse_list, parse_paths,
+    };
+    use std::{
+        collections::HashMap,
+        path::{Path, PathBuf},
+    };
+
+    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn changed_keys_lists_added_removed_and_changed_keys() {
+        let old = env(&[("BIND", "a"), ("ZULIP_SITE", "z"), ("AGENT_NAME", "m")]);
+        let new = env(&[
+            ("BIND", "b"),
+            ("AGENT_NAME", "m"),
+            ("LINEAR_CLIENT_ID", "c"),
+        ]);
+        assert_eq!(
+            changed_keys(&old, &new, &[], |_| false),
+            ["BIND", "LINEAR_CLIENT_ID", "ZULIP_SITE"]
+        );
+    }
+
+    #[test]
+    fn changed_keys_leaves_out_hot_and_overridden_keys() {
+        let hot = ["REPO_PATH", "BASE_BRANCH", "CLAUDE_EFFORT"];
+        let old = env(&[("REPO_PATH", "/a"), ("BIND", "a")]);
+        let new = env(&[
+            ("REPO_PATH", "/b"),
+            ("BASE_BRANCH", "dev"),
+            ("CLAUDE_EFFORT", "max"),
+            ("BIND", "b"),
+        ]);
+        assert_eq!(
+            changed_keys(&old, &new, &hot, |k| k == "BIND"),
+            [] as [String; 0]
+        );
+        assert_eq!(changed_keys(&old, &old, &hot, |_| false), [] as [String; 0]);
+    }
 
     #[test]
     fn a_cli_is_a_name_or_an_absolute_path() {

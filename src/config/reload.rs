@@ -6,7 +6,6 @@ use super::{model::ModelDefaults, vars::Vars};
 use crate::repos::Repo;
 use anyhow::Result;
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::SystemTime,
@@ -45,7 +44,8 @@ impl Stamps {
 
 struct Seen {
     stamps: Stamps,
-    env: HashMap<String, String>,
+    /// `.env` as last read, which the next reading is compared with.
+    vars: Vars,
 }
 
 /// The repository list in effect, replaced whole so a turn keeps the one it started with, the
@@ -69,10 +69,7 @@ impl Live {
             user_home: user_home.to_path_buf(),
             repos: RwLock::new(Arc::new(repos)),
             models: RwLock::new(ModelDefaults::from_vars(&vars)),
-            seen: Mutex::new(Seen {
-                stamps,
-                env: vars.file().clone(),
-            }),
+            seen: Mutex::new(Seen { stamps, vars }),
         })
     }
 
@@ -95,22 +92,22 @@ impl Live {
         }
         seen.stamps = stamps;
         let vars = Vars::load(&self.home);
-        let overridden = |key: &str| std::env::var_os(key).is_some();
-        for key in changed_keys(&seen.env, vars.file(), overridden) {
+        for key in vars.changed_since(&seen.vars, HOT_KEYS) {
             tracing::warn!(
                 "settings: {key} changed in {}; restart mothership to apply it",
                 self.home.join(".env").display()
             );
         }
-        seen.env.clone_from(vars.file());
-        let models = ModelDefaults::from_vars(&vars);
+        seen.vars = vars;
+        let vars = &seen.vars;
+        let models = ModelDefaults::from_vars(vars);
         let mut current = self.models.write().expect("model defaults poisoned");
         if *current != models {
             tracing::info!("settings: model defaults now {models:?}");
             *current = models;
         }
         drop(current);
-        let repos = match load_repos(&vars, &self.home, &self.user_home) {
+        let repos = match load_repos(vars, &self.home, &self.user_home) {
             Ok(repos) => repos,
             Err(e) => {
                 tracing::warn!("settings: {e:#}; keeping the current repositories");
@@ -141,63 +138,4 @@ fn load_repos(vars: &Vars, home: &Path, user_home: &Path) -> Result<Vec<Repo>> {
             )],
         },
     )
-}
-
-/// Keys added, removed or changed between two readings of `.env`, sorted, leaving out the hot
-/// ones and those the process environment sets, since the environment wins over the file.
-fn changed_keys(
-    old: &HashMap<String, String>,
-    new: &HashMap<String, String>,
-    overridden: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let mut keys: Vec<String> = old
-        .keys()
-        .chain(new.keys())
-        .filter(|key| old.get(*key) != new.get(*key))
-        .filter(|key| !HOT_KEYS.contains(&key.as_str()) && !overridden(key))
-        .cloned()
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
-}
-
-#[cfg(test)]
-mod tests {
-    use super::changed_keys;
-    use std::collections::HashMap;
-
-    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn changed_keys_lists_added_removed_and_changed_keys() {
-        let old = env(&[("BIND", "a"), ("ZULIP_SITE", "z"), ("AGENT_NAME", "m")]);
-        let new = env(&[
-            ("BIND", "b"),
-            ("AGENT_NAME", "m"),
-            ("LINEAR_CLIENT_ID", "c"),
-        ]);
-        assert_eq!(
-            changed_keys(&old, &new, |_| false),
-            ["BIND", "LINEAR_CLIENT_ID", "ZULIP_SITE"]
-        );
-    }
-
-    #[test]
-    fn changed_keys_leaves_out_hot_and_overridden_keys() {
-        let old = env(&[("REPO_PATH", "/a"), ("BIND", "a")]);
-        let new = env(&[
-            ("REPO_PATH", "/b"),
-            ("BASE_BRANCH", "dev"),
-            ("CLAUDE_EFFORT", "max"),
-            ("BIND", "b"),
-        ]);
-        assert_eq!(changed_keys(&old, &new, |k| k == "BIND"), [] as [String; 0]);
-        assert_eq!(changed_keys(&old, &old, |_| false), [] as [String; 0]);
-    }
 }

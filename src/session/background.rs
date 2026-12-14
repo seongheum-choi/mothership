@@ -12,7 +12,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) struct Background {
-    live: usize,
     timeout: Duration,
     /// When the agent's input closes anyway, set while it waits for its tasks.
     deadline: Option<Instant>,
@@ -58,18 +57,14 @@ enum Next {
 impl Background {
     pub(super) fn new(timeout: Duration) -> Self {
         Self {
-            live: 0,
             timeout,
             deadline: None,
         }
     }
 
-    pub(super) fn set_live(&mut self, live: usize) {
-        self.live = live;
-    }
-
-    fn answered(&mut self) -> Next {
-        match (self.live, self.deadline.is_some()) {
+    /// What follows an answer given while `live` background tasks run.
+    fn answered(&mut self, live: usize) -> Next {
+        match (live, self.deadline.is_some()) {
             (0, false) => Next::Close,
             (0, true) => {
                 self.deadline = None;
@@ -112,9 +107,15 @@ impl Background {
 
 impl<S: Surface> Turn<'_, S> {
     /// After an answer: closes the agent's input, or keeps it open for the background tasks it
-    /// still runs. The surface hears when the wait starts and when it ends.
-    pub(super) async fn answered(&self, agent: &mut Agent, background: &mut Background) {
-        let wait = match background.answered() {
+    /// still runs (`live`, as it last reported). The surface hears when the wait starts and
+    /// when it ends.
+    pub(super) async fn answered(
+        &self,
+        agent: &mut Agent,
+        background: &mut Background,
+        live: usize,
+    ) {
+        let wait = match background.answered(live) {
             Next::Close => {
                 agent.close_input();
                 return;
@@ -157,35 +158,31 @@ mod tests {
     #[test]
     fn waits_once_for_tasks_still_running() {
         let mut background = Background::new(Duration::from_secs(60));
-        assert_eq!(background.answered(), Next::Close);
+        assert_eq!(background.answered(0), Next::Close);
         assert!(!background.waiting());
 
-        background.set_live(2);
         let started = Wait::Started { tasks: 2 };
         assert_eq!(
             started.note(),
             "Waiting for 2 background task(s) to finish before the agent exits."
         );
-        assert_eq!(background.answered(), Next::Wait(started));
+        assert_eq!(background.answered(2), Next::Wait(started));
         let deadline = background.deadline();
         // A later answer while tasks still run keeps the first deadline.
-        background.set_live(1);
-        assert_eq!(background.answered(), Next::KeepWaiting);
+        assert_eq!(background.answered(1), Next::KeepWaiting);
         assert_eq!(background.deadline(), deadline);
 
         // The answer after the tasks finished ends the wait, once.
-        background.set_live(0);
-        assert_eq!(background.answered(), Next::Finished);
+        assert_eq!(background.answered(0), Next::Finished);
         assert!(!background.waiting());
-        assert_eq!(background.answered(), Next::Close);
+        assert_eq!(background.answered(0), Next::Close);
         assert_eq!(background.left(), None);
     }
 
     #[test]
     fn gives_up_at_the_deadline() {
         let mut background = Background::new(Duration::from_secs(5));
-        background.set_live(1);
-        background.answered();
+        background.answered(1);
         assert!(background.waiting());
         assert!(
             background
@@ -199,8 +196,7 @@ mod tests {
     #[test]
     fn an_agent_ending_mid_wait_ends_the_wait() {
         let mut background = Background::new(Duration::from_secs(5));
-        background.set_live(1);
-        background.answered();
+        background.answered(1);
         assert!(matches!(background.left(), Some(Wait::Abandoned(_))));
         assert!(!background.waiting());
         assert_eq!(background.left(), None);

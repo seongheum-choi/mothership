@@ -63,6 +63,8 @@ impl<S: Surface> Turn<'_, S> {
         tokio::pin!(start_deadline);
         let mut started = false;
         let mut background = Background::new(instance.cfg.agent.background_timeout);
+        // The background tasks the agent last said it runs.
+        let mut live = 0;
         let mut answers = Answers::default();
         let mut limited = None;
         let mut switching = false;
@@ -87,15 +89,15 @@ impl<S: Surface> Turn<'_, S> {
                                 agent.close_input();
                                 switching = true;
                             }
-                            Event::Background { live } => {
-                                background.set_live(live);
-                                self.activities.note(key, |a| a.background = live);
+                            Event::Background { live: now } => {
+                                live = now;
+                                self.activities.note(key, |a| a.background = now);
                             }
                             Event::Result { text, is_error } => {
                                 for update in relay.flush_except(&text) {
                                     surface.update(key, update).await;
                                 }
-                                self.answered(&mut agent, &mut background).await;
+                                self.answered(&mut agent, &mut background, live).await;
                                 let outcome = outcome(text, is_error, pinned && limited.is_some());
                                 self.answer(&mut answers, std::mem::take(tickets), outcome).await;
                             }

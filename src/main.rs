@@ -150,12 +150,10 @@ async fn drain_signals(app: std::sync::Arc<app::App>, (mut drain, mut resume): S
     loop {
         tokio::select! {
             _ = drain.recv() => {
-                app.instance.set_draining(true);
-                tracing::info!("draining: new turns wait for the restart");
+                app.instance.start_drain();
             }
             _ = resume.recv() => {
-                app.instance.set_draining(false);
-                tracing::info!("drain ended; running the turns it held");
+                app.instance.end_drain();
                 linear::release(&app.linear);
             }
         }

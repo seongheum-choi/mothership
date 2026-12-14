@@ -161,8 +161,16 @@ impl Instance {
         self.draining.load(Ordering::Relaxed)
     }
 
-    pub fn set_draining(&self, on: bool) {
-        self.draining.store(on, Ordering::Relaxed);
+    /// Holds new turns for a restart, until [`Self::end_drain`].
+    pub fn start_drain(&self) {
+        self.draining.store(true, Ordering::Relaxed);
+        tracing::info!("draining: new turns wait for the restart");
+    }
+
+    /// Lets new turns start again; the caller runs those the drain held.
+    pub fn end_drain(&self) {
+        self.draining.store(false, Ordering::Relaxed);
+        tracing::info!("drain ended; running the turns it held");
     }
 }
 
