@@ -54,9 +54,7 @@ pub fn for_turn(instance: &Instance, key: &str, rec: &SessionRec, scopes: &Scope
         fallback: chosen.models.fallback.clone(),
         effort: chosen.models.effort.clone(),
     };
-    instance
-        .store
-        .update_session(key, |rec| rec.launched = Some(launched));
+    instance.update_session(key, |rec| rec.launched = Some(launched));
     if !chosen.pinned
         && let Some(resets_at) = instance.claude_limit(chosen.runner)
     {

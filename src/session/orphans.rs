@@ -2,14 +2,14 @@
 //! the session's progress file in their environment, since they may have left both the agent's
 //! process tree and its process group, and killed.
 
-use crate::config::Config;
+use crate::instance::Instance;
 use std::process::{Command, Stdio};
 
 /// Kills every process of this user whose environment names the progress file of one of the
-/// sessions `keys` (see [`Config::session_dir`]), and logs what it killed.
+/// sessions `keys` (see [`Instance::session_dir`]), and logs what it killed.
 // shortcut: a process that drops `MOTHERSHIP_PROGRESS_FILE` from its environment still
 // survives; a per-run user or launchd job would catch it, if an agent ever does that.
-pub fn kill_left<'a>(cfg: &Config, keys: impl IntoIterator<Item = &'a str>) {
+pub fn kill_left<'a>(instance: &Instance, keys: impl IntoIterator<Item = &'a str>) {
     let keys: Vec<&str> = keys.into_iter().collect();
     if keys.is_empty() {
         return;
@@ -17,7 +17,7 @@ pub fn kill_left<'a>(cfg: &Config, keys: impl IntoIterator<Item = &'a str>) {
     let needles: Vec<String> = keys
         .iter()
         .map(|k| {
-            let file = cfg.session_dir(k).join("progress.log");
+            let file = instance.session_dir(k).join("progress.log");
             format!("MOTHERSHIP_PROGRESS_FILE={}", file.display())
         })
         .collect();

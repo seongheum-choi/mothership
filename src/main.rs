@@ -57,7 +57,7 @@ async fn serve() -> Result<()> {
     let app = app::App::new(cfg)?;
     // What closed sessions left running when an instance stopped before killing it.
     let closed = app.store.sessions_where(|r| r.closed);
-    session::orphans::kill_left(&app.cfg, closed.keys().map(String::as_str));
+    session::orphans::kill_left(&app.instance, closed.keys().map(String::as_str));
     // Before `/status` reports `draining`: without a handler, SIGUSR1 would end the process.
     tokio::spawn(drain_signals(app.clone(), drain_signal_streams()?));
 

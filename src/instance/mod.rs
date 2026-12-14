@@ -7,6 +7,7 @@ mod agent;
 mod bins;
 pub mod mcp;
 mod tmp;
+mod turn_dir;
 
 pub use tmp::TmpRoot;
 
@@ -14,7 +15,7 @@ use crate::{
     agent::limit,
     config::{Config, Live, ModelDefaults},
     repos::Repo,
-    shared::Runner,
+    shared::{Runner, SessionRec},
     store::Store,
 };
 use std::{
@@ -40,13 +41,13 @@ pub struct Instance {
     /// Settings read at startup.
     pub cfg: Arc<Config>,
     /// The repository list and model defaults, reloaded when their files change.
-    pub live: Arc<Live>,
+    live: Arc<Live>,
     /// Shared with the work it starts in the background (see [`crate::host::MiseInstall`]).
     pub store: Arc<Store>,
     /// Where each session's `TMPDIR` is.
-    pub tmp: TmpRoot,
+    tmp: TmpRoot,
     /// What `sandbox` runs start their containers through, and whether mothership started it.
-    pub container_runtime: Arc<crate::host::Runtime>,
+    container_runtime: Arc<crate::host::Runtime>,
     /// What each turn's agent gets fresh at its launch, which the composition root decides.
     turn_env: TurnEnv,
     /// The reply wrappers' directories: first on agents' `PATH`, and readable to them.
@@ -138,6 +139,31 @@ impl Instance {
         let resets_at = self.store.claude_resets_at()?;
         let applies = limit::applies(decided, resets_at, crate::store::now_secs());
         (applies && self.codex_installed()).then_some(resets_at)
+    }
+
+    /// Session `key`'s own directory: its progress file and the runs it asks mothership for.
+    pub fn session_dir(&self, key: &str) -> PathBuf {
+        self.cfg.session_dir(key)
+    }
+
+    /// Session `key`'s record, as the store has it now.
+    pub fn session(&self, key: &str) -> Option<SessionRec> {
+        self.store.session(key)
+    }
+
+    /// Changes session `key`'s record, if there is one.
+    pub fn update_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> Option<T> {
+        self.store.update_session(key, f)
+    }
+
+    /// Changes session `key`'s record, starting an empty one if there is none.
+    pub fn upsert_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> T {
+        self.store.upsert_session(key, f)
+    }
+
+    /// Records that Claude Code reported its usage limit, resetting at `reported`.
+    pub fn note_claude_limit(&self, reported: u64) {
+        self.store.note_claude_limit(reported);
     }
 
     /// The instance's model defaults as of the last [`Self::refresh`]; every entry point that

@@ -147,7 +147,7 @@ pub(super) async fn on_issue_change(linear: &Arc<Registry<Linear>>, change: Issu
     }
     // After the worktree locks, so the stopped turns are gone; a reopened session keeps its own.
     let closed = store.sessions_where(|r| r.issue_id == issue_id && r.closed);
-    crate::session::orphans::kill_left(&instance.cfg, closed.keys().map(String::as_str));
+    crate::session::orphans::kill_left(instance, closed.keys().map(String::as_str));
 }
 
 /// The closed issue's workspaces that may go, each with the session that recorded it first
