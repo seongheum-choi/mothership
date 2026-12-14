@@ -138,7 +138,7 @@ async fn codex_runner_answers_with_thoughts_and_a_response(ctx: Ctx) -> Result<(
 }
 
 /// With `<home>/allowed-domains` there, a Codex turn's profile lets it connect only to localhost,
-/// and its environment points it at mothership's egress proxy, which opens a tunnel to a host on
+/// but not to mothership's own port there, and its environment points it at mothership's egress proxy, which opens a tunnel to a host on
 /// the list and refuses one that is not, saying why.
 async fn codex_runner_reaches_only_allowed_domains(ctx: Ctx) -> Result<()> {
     let h = codex_harness(&ctx).await?;
@@ -157,15 +157,23 @@ async fn codex_runner_reaches_only_allowed_domains(ctx: Ctx) -> Result<()> {
     h.activity("s43", "response", 1).await?;
 
     let profile = h.calls("sandbox-exec")[0]["profile"].clone();
-    ensure!(
-        profile.as_str().is_some_and(|p| p.contains(
-            "(deny network-outbound (remote ip \"*:*\"))\n\
-             (allow network-outbound (remote ip \"localhost:"
-        ) && !p.contains("localhost:*")),
-        "{profile}"
-    );
+    let denied = profile.as_str().and_then(|p| {
+        p.strip_suffix("\"))\n")?
+            .split_once(
+                "(deny network-outbound (remote ip \"*:*\"))\n\
+                 (allow network-outbound (remote ip \"localhost:*\"))\n\
+                 (deny network-outbound (remote ip \"localhost:",
+            )
+            .map(|(_, port)| port.to_string())
+    });
     let probe = h.calls("egress");
     ensure!(probe.len() == 1, "{probe:#?}");
+    ensure!(
+        denied.as_ref().is_some_and(|port| probe[0]["proxy"]
+            .as_str()
+            .is_some_and(|p| !p.ends_with(&format!(":{port}")))),
+        "the profile denies mothership's port, not the proxy's: {profile}"
+    );
     let results = &probe[0]["results"];
     ensure!(
         probe[0]["proxy"]
