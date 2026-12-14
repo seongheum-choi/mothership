@@ -416,7 +416,7 @@ Both ask the instance running in `MOTHERSHIP_HOME` through its socket `<home>/cl
 
 To restart without killing work while sessions overlap, drain first: `launchctl kill SIGUSR1 gui/$UID/com.mothership.agent` (or `kill -USR1`) makes new turns wait for the restart instead of starting, and `/status` reports `"draining":true`. Prompts that arrive meanwhile go on to a turn that is still running as usual; a Linear session with no running turn keeps its prompt in `state.json`, is told "mothership is restarting for an update; this turn starts as soon as it is back.", and runs it when mothership starts again. `SIGUSR2` ends the drain without a restart and runs the held turns at once. Zulip chat turns are short and keep starting while it drains.
 
-On Linux, run it as a systemd user service instead — see [`contrib/systemd/mothership.service`](contrib/systemd/mothership.service), whose header lists the matching `systemctl --user` commands. [`contrib/deploy-linux.sh`](contrib/deploy-linux.sh) pulls, builds, waits for idle the same way and drains with `systemctl --user kill -s USR1 --kill-whom=main` (only the main process, so the agents in the unit's cgroup get no signal), replaces `~/.mothership/bin/mothership`, restarts the unit and checks the commit `/status` reports, rolling back if it does not (see [Deploying without killing turns](#deploying-without-killing-turns)). Linux has no privacy prompts, so nothing is signed. Install the [state.json backup](#backing-up-statejson) beside it.
+On Linux, run it as a systemd user service instead — see [`contrib/systemd/mothership.service`](contrib/systemd/mothership.service), whose header lists the matching `systemctl --user` commands. [`contrib/deploy-linux.sh`](contrib/deploy-linux.sh) pulls, builds, waits for idle the same way and drains with `systemctl --user kill -s USR1 --kill-whom=main` (only the main process, so the agents in the unit's cgroup get no signal), replaces `~/.mothership/bin/mothership`, restarts the unit and checks the commit `/status` reports, rolling back if it does not (see [Deploying without killing turns](#deploying-without-killing-turns)). Linux has no privacy prompts, so nothing is signed. Install the [state.json backup](#backing-up-statejson) and the [health check](#health-check) beside it.
 
 ### Backing up state.json
 
@@ -438,6 +438,19 @@ systemctl --user start mothership
 ```
 
 `contrib/restore-state.sh` refuses while `/status` answers (`STATUS_URL`), since the running instance would write the state it holds over the copy. It keeps the file it replaces as `state.json.replaced-<UTC time>`. After a release that changed the file wrongly, put `~/.mothership/bin/mothership.prev` back as the binary before starting, or the same release changes the copy again. Linear and GitHub tokens refreshed since the copy was taken may be refused, since a refresh replaces them; Linear's then needs the app installed again ([Linear auth](#linear-auth)), and GitHub's asks for a login at the next start. `contrib/tests/state-backup.test.sh` checks the rotation, the refusal of a broken file and this restore.
+
+### Health check
+
+`mothership-health.timer` starts `mothership-health.service` every minute, which asks `/status` and, when it does not answer within 10 seconds, logs `mothership does not answer at <url>` at error priority and fails. A deploy's restart takes a few seconds and can fail one check. It only detects; nothing is sent to anyone.
+
+```sh
+cp contrib/systemd/mothership-health.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mothership-health.timer
+journalctl --user -u mothership-health -p err   # the failed checks
+```
+
+Set `STATUS_URL` in the unit when `BIND` is not `127.0.0.1:3456`. `contrib/tests/health-check.test.sh` runs its command against a port nothing listens on.
 
 ### Deploying without killing turns
 
