@@ -66,7 +66,9 @@ fn relay(client: &TcpStream, proxy: &UnixStream) {
         let _ = up_to.shutdown(Shutdown::Write);
     });
     let _ = io::copy(&mut &*proxy, &mut &*client);
-    let _ = client.shutdown(Shutdown::Write);
+    // Both halves: once the proxy has closed, as it does an idle connection, nothing more goes
+    // up either, and the `up` thread must not wait on a client that never closes.
+    let _ = client.shutdown(Shutdown::Both);
     let _ = up.join();
 }
 

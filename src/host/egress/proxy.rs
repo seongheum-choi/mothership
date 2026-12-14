@@ -135,15 +135,20 @@ async fn serve(
             return answer(&mut client, "504 Gateway Timeout", &why).await;
         }
     };
-    let sent = match &request.forward {
-        None => {
-            client
-                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                .await
+    // Within `TIMEOUT`, so a peer that never reads cannot hold a slot before the idle timer runs.
+    let sent = tokio::time::timeout(TIMEOUT, async {
+        match &request.forward {
+            None => {
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await?;
+            }
+            Some(head) => upstream.write_all(head.as_bytes()).await?,
         }
-        Some(head) => upstream.write_all(head.as_bytes()).await,
-    };
-    if sent.is_ok() && upstream.write_all(&early).await.is_ok() {
+        upstream.write_all(&early).await
+    })
+    .await;
+    if let Ok(Ok(())) = sent {
         relay(client, upstream, IDLE).await;
     }
 }

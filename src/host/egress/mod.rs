@@ -3,9 +3,10 @@
 //! [`crate::config::sandbox::network_restricted`]) can reach no host directly, only this proxy,
 //! which mothership runs in-process and which refuses every host not on the list.
 //!
-//! On macOS the run's Seatbelt profile lets it connect only to the proxy's TCP port on localhost. On Linux the run gets a network namespace of its own with nothing but its
-//! loopback; the [`bridge`] in that namespace hands each connection to its loopback port on to
-//! the proxy's Unix socket.
+//! On macOS the run's Seatbelt profile lets it connect only to the proxy's TCP port on localhost.
+//! On Linux the run gets a network namespace of its own with nothing but its loopback; the
+//! [`bridge`] in that namespace hands each connection to its loopback port on to the proxy's
+//! Unix socket.
 
 mod allow;
 mod bridge;
