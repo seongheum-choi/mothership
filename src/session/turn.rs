@@ -169,10 +169,11 @@ fn prepare(
     for var in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
         launch.env.push((var.into(), tmp.display().to_string()));
     }
-    let progress = ProgressTail::create(dir.join("progress.log"))?;
+    let progress_file = dir.join("progress.log");
+    let progress = ProgressTail::create(&progress_file)?;
     launch.env.push((
         "MOTHERSHIP_PROGRESS_FILE".into(),
-        progress.path.display().to_string(),
+        progress_file.display().to_string(),
     ));
     if instance.cfg.agent.host_sandbox.is_some() {
         launch

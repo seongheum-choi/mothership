@@ -61,7 +61,7 @@ impl App {
         Some(crate::github::Hook {
             cfg: cfg.clone(),
             github: Arc::clone(github),
-            live: Arc::clone(&self.instance.live),
+            live: Arc::clone(&self.live),
             store: Arc::clone(&self.store),
             sessions: crate::linear::ReviewSessions::new(&self.linear),
             refresh: self.refresh(),

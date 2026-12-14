@@ -37,7 +37,7 @@ pub async fn proxy(
     if !crate::instance::mcp::admits(given) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match forward(&api, &method, &headers, &body).await {
+    match api.forward_mcp(&method, &headers, &body).await {
         Ok(upstream) => relay(upstream),
         Err(e) => {
             tracing::warn!("Linear MCP proxy: {e:#}");
@@ -46,41 +46,44 @@ pub async fn proxy(
     }
 }
 
-/// Sends the request with the stored token, refreshing it once if Linear rejects it.
-async fn forward(
-    api: &Api,
-    method: &Method,
-    headers: &HeaderMap,
-    body: &Bytes,
-) -> Result<reqwest::Response> {
-    let token = api.store.linear_tokens().access_token;
-    let upstream = send(api, method, headers, body, &token).await?;
-    if upstream.status() != StatusCode::UNAUTHORIZED {
-        return Ok(upstream);
-    }
-    api.refresh(&token).await?;
-    let token = api.store.linear_tokens().access_token;
-    send(api, method, headers, body, &token).await
-}
-
-async fn send(
-    api: &Api,
-    method: &Method,
-    headers: &HeaderMap,
-    body: &Bytes,
-    token: &str,
-) -> Result<reqwest::Response> {
-    let mut req = api
-        .http
-        .request(method.clone(), &api.cfg.mcp_url)
-        .bearer_auth(token)
-        .body(body.clone());
-    for name in FORWARDED {
-        if let Some(value) = headers.get(name) {
-            req = req.header(name, value);
+impl Api {
+    /// Sends the request to Linear's MCP with the stored token, refreshing it once if Linear
+    /// rejects it.
+    async fn forward_mcp(
+        &self,
+        method: &Method,
+        headers: &HeaderMap,
+        body: &Bytes,
+    ) -> Result<reqwest::Response> {
+        let token = self.store.linear_tokens().access_token;
+        let upstream = self.send_mcp(method, headers, body, &token).await?;
+        if upstream.status() != StatusCode::UNAUTHORIZED {
+            return Ok(upstream);
         }
+        self.refresh(&token).await?;
+        let token = self.store.linear_tokens().access_token;
+        self.send_mcp(method, headers, body, &token).await
     }
-    req.send().await.context("reaching Linear MCP")
+
+    async fn send_mcp(
+        &self,
+        method: &Method,
+        headers: &HeaderMap,
+        body: &Bytes,
+        token: &str,
+    ) -> Result<reqwest::Response> {
+        let mut req = self
+            .http
+            .request(method.clone(), &self.cfg.mcp_url)
+            .bearer_auth(token)
+            .body(body.clone());
+        for name in FORWARDED {
+            if let Some(value) = headers.get(name) {
+                req = req.header(name, value);
+            }
+        }
+        req.send().await.context("reaching Linear MCP")
+    }
 }
 
 /// Streams the answer back as it comes, since MCP answers in server-sent events.
