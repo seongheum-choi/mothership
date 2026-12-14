@@ -1,0 +1,12 @@
+# Checks that mothership answers /status; started every minute by mothership-health.timer.
+# A failed check logs an error-priority line (the <3> prefix) to the journal and fails the unit:
+#   journalctl --user -u mothership-health -p err
+# Set STATUS_URL to match BIND when mothership listens elsewhere. Only detects; nothing is sent.
+
+[Unit]
+Description=mothership health check
+
+[Service]
+Type=oneshot
+Environment=STATUS_URL=http://127.0.0.1:3456/status
+ExecStart=/bin/sh -c 'curl -fsS -m 10 -o /dev/null "$$STATUS_URL" || { echo "<3>mothership does not answer at $$STATUS_URL" >&2; exit 1; }'
