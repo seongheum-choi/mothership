@@ -3,8 +3,8 @@
 use super::Repo;
 use super::disk::{check_on_disk, no_overlap};
 use super::select::same;
-use crate::directive::valid_name;
 use crate::shared::ReviewBackend;
+use crate::shared::directive::valid_name;
 use crate::shared::{ModelFields, Runner, check_effort};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;

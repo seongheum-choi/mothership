@@ -179,7 +179,7 @@ impl Group {
 impl Drop for Group {
     fn drop(&mut self) {
         if let Some(pid) = self.0.take() {
-            crate::process_tree::kill(pid);
+            crate::shared::process_tree::kill(pid);
             kill_group(pid);
         }
     }

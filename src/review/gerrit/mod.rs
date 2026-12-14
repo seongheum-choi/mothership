@@ -100,7 +100,7 @@ async fn webhook(State(hook): State<Arc<Hook>>, headers: HeaderMap, body: Bytes)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !crate::signature::constant_time_eq(given.as_bytes(), token.as_bytes()) {
+    if !crate::shared::signature::constant_time_eq(given.as_bytes(), token.as_bytes()) {
         return StatusCode::UNAUTHORIZED;
     }
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {

@@ -229,7 +229,7 @@ async fn webhook(State(hook): State<Arc<Hook>>, headers: HeaderMap, body: Bytes)
 fn verify(secret: &str, body: &[u8], signature: &str) -> bool {
     signature
         .strip_prefix("sha256=")
-        .is_some_and(|hex| crate::signature::hmac_sha256_hex_matches(secret, body, hex))
+        .is_some_and(|hex| crate::shared::signature::hmac_sha256_hex_matches(secret, body, hex))
 }
 
 #[cfg(test)]

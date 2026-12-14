@@ -8,7 +8,7 @@ mod surface;
 use crate::{
     config::{Config, Live, ZulipConfig, trusts},
     session::{Registry, choice},
-    signature,
+    shared::signature,
     store::Store,
 };
 use api::{Client, Destination};

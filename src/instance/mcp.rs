@@ -14,7 +14,7 @@ static SECRET: LazyLock<String> = LazyLock::new(|| crate::store::random_hex(32))
 
 /// Whether `given` is the secret, compared in constant time; the secret itself stays here.
 pub fn admits(given: &str) -> bool {
-    crate::signature::constant_time_eq(given.as_bytes(), SECRET.as_bytes())
+    crate::shared::signature::constant_time_eq(given.as_bytes(), SECRET.as_bytes())
 }
 
 /// The MCP config pointing session `key`'s agent at the proxy.

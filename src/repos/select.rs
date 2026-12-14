@@ -163,7 +163,7 @@ fn known(repos: &[Repo]) -> String {
 }
 
 fn directive(text: &str) -> Option<&str> {
-    crate::directive::first(text, "repo")
+    crate::shared::directive::first(text, "repo")
 }
 
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
