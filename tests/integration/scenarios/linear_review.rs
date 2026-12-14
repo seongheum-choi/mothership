@@ -2,10 +2,9 @@
 //! issue the pull request belongs to, or answered with why not.
 
 use crate::{
-    github_scenarios::pr_comment,
     harness::{Ctx, Harness, Setup, git},
     mock::ORG,
-    scenarios::{Scenario, body, issue},
+    scenarios::{Scenario, body, github::pr_comment, issue},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};

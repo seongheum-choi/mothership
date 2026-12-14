@@ -1,5 +1,20 @@
-//! What the scenario files share: the `Scenario` type and the Linear webhooks, fake agent calls
-//! and session reads most scenarios build on.
+//! The scenarios, one file per topic, and what they share: the `Scenario` type and the Linear
+//! webhooks, fake agent calls and session reads most scenarios build on.
+
+pub(crate) mod cli;
+pub(crate) mod codex;
+pub(crate) mod gerrit;
+pub(crate) mod github;
+pub(crate) mod host_run;
+pub(crate) mod linear;
+pub(crate) mod linear_background;
+pub(crate) mod linear_review;
+pub(crate) mod linear_sandbox;
+pub(crate) mod linear_worktree;
+pub(crate) mod model;
+pub(crate) mod reload;
+pub(crate) mod trust;
+pub(crate) mod zulip;
 
 use crate::{
     fake::HOLD,
