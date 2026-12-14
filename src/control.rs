@@ -2,7 +2,7 @@
 //! instance. It is a Unix socket only its user may open, so nothing it answers or does is
 //! reachable through the tunnel, which carries the HTTP port.
 
-use crate::{linear::Linear, session::Registry};
+use crate::{instance::Instance, linear::Linear, session::Registry};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,14 +39,23 @@ pub struct Answer {
     pub text: String,
 }
 
+/// What the control socket's requests get; the composition root builds it.
+pub struct Control {
+    pub linear: Arc<Linear>,
+    /// The Linear sessions' turns.
+    pub turns: Arc<Registry<Linear>>,
+    /// Refreshed before each request, so it sees the current repository list.
+    pub instance: Arc<Instance>,
+}
+
 pub fn socket(home: &Path) -> PathBuf {
     home.join("cli.sock")
 }
 
-/// Listens on the control socket. Refuses to take it from another instance that still
-/// answers there; a socket file left by one that has exited is replaced.
-pub fn listen(linear: &Arc<Registry<Linear>>) -> Result<()> {
-    let path = socket(&linear.instance().cfg.home);
+/// Listens on the control socket in `home`. Refuses to take it from another instance that
+/// still answers there; a socket file left by one that has exited is replaced.
+pub fn listen(home: &Path, control: Control) -> Result<()> {
+    let path = socket(home);
     if std::os::unix::net::UnixStream::connect(&path).is_ok() {
         bail!("another mothership answers on {}", path.display());
     }
@@ -56,7 +65,7 @@ pub fn listen(linear: &Arc<Registry<Linear>>) -> Result<()> {
         UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("making {} private", path.display()))?;
-    tokio::spawn(accept(Arc::clone(linear), listener));
+    tokio::spawn(accept(Arc::new(control), listener));
     Ok(())
 }
 
@@ -65,11 +74,11 @@ pub fn remove(home: &Path) {
     let _ = std::fs::remove_file(socket(home));
 }
 
-async fn accept(linear: Arc<Registry<Linear>>, listener: UnixListener) {
+async fn accept(control: Arc<Control>, listener: UnixListener) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(answer(linear.clone(), stream));
+                tokio::spawn(answer(control.clone(), stream));
             }
             Err(e) => {
                 tracing::warn!("control socket: {e:#}");
@@ -79,12 +88,12 @@ async fn accept(linear: Arc<Registry<Linear>>, listener: UnixListener) {
     }
 }
 
-async fn answer(linear: Arc<Registry<Linear>>, stream: UnixStream) {
+async fn answer(control: Arc<Control>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
     let mut buf = Vec::new();
     let answer = match read.take(MAX_REQUEST).read_to_end(&mut buf).await {
         Ok(_) => match serde_json::from_slice::<Request>(&buf) {
-            Ok(request) => handle(&linear, request).await,
+            Ok(request) => handle(&control, request).await,
             Err(e) => Err(anyhow!("not a request: {e}")),
         },
         Err(e) => Err(anyhow!("reading the request: {e}")),
@@ -105,16 +114,16 @@ async fn answer(linear: Arc<Registry<Linear>>, stream: UnixStream) {
     }
 }
 
-async fn handle(linear: &Arc<Registry<Linear>>, request: Request) -> Result<String> {
-    linear.instance().refresh();
-    let surface = &linear.surface;
+async fn handle(control: &Control, request: Request) -> Result<String> {
+    control.instance.refresh();
+    let (linear, turns) = (&control.linear, &control.turns);
     match request {
-        Request::Status { issue } => surface.session_status(linear, &issue).await,
+        Request::Status { issue } => linear.session_status(turns, &issue).await,
         Request::Reply {
             issue,
             body,
             dry_run,
-        } => crate::linear::session_reply(linear, &issue, &body, dry_run).await,
+        } => linear.session_reply(turns, &issue, &body, dry_run).await,
     }
 }
 

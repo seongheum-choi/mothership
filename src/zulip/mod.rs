@@ -65,6 +65,8 @@ impl Zulip {
 
 /// What a Zulip message reaches of the instance; the composition root (`app/`) builds it.
 pub struct Hook {
+    pub surface: Arc<Zulip>,
+    /// The conversations' turns.
     pub zulip: Arc<Registry<Zulip>>,
     /// The conversations, for their title, cursor and directives.
     pub store: Arc<Store>,
@@ -88,7 +90,7 @@ async fn webhook(State(hook): State<Arc<Hook>>, Json(p): Json<Value>) -> (Status
         StatusCode::OK,
         Json(json!({ "response_not_required": true })),
     );
-    let cfg = &hook.zulip.surface.cfg;
+    let cfg = &hook.surface.cfg;
     let token = p["token"].as_str().unwrap_or_default();
     if !signature::constant_time_eq(token.as_bytes(), cfg.webhook_token.as_bytes()) {
         return (StatusCode::UNAUTHORIZED, Json(json!({})));
@@ -111,7 +113,7 @@ async fn handle(hook: Arc<Hook>, p: Value) {
     };
     let (key, dest, location) = conversation(message);
     tracing::info!("[{key}] zulip message {message_id}");
-    let client = hook.zulip.surface.client();
+    let client = hook.surface.client();
     if !trusts(
         &client.cfg.trusted_emails,
         &[message["sender_email"].as_str()],

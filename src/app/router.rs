@@ -20,7 +20,9 @@ impl App {
                     }),
                 )
                 .merge(crate::linear::routes(crate::linear::Hook {
-                    linear: Arc::clone(&self.linear),
+                    linear: Arc::clone(&self.linear_surface),
+                    turns: Arc::clone(&self.linear),
+                    instance: Arc::clone(&self.instance),
                     find_pull_request: self.find_pull_request(),
                 }));
         if let Some(hook) = self.zulip_hook() {
@@ -38,7 +40,7 @@ impl App {
     /// GitHub's lookup of a pull request a Linear session was opened on, when GitHub is on.
     fn find_pull_request(&self) -> Option<crate::linear::FindPullRequest> {
         let github = Arc::clone(self.github.as_ref()?);
-        let sessions = crate::linear::ReviewSessions::new(&self.linear);
+        let sessions = self.review_sessions();
         let store = Arc::clone(&self.store);
         Some(Box::new(move |context| {
             let (github, sessions, store) = (github.clone(), sessions.clone(), store.clone());
@@ -46,9 +48,15 @@ impl App {
         }))
     }
 
+    /// What review feedback may do to the Linear sessions.
+    fn review_sessions(&self) -> crate::linear::ReviewSessions {
+        crate::linear::ReviewSessions::new(&self.linear_surface, &self.linear)
+    }
+
     /// What Zulip's routes get, when Zulip is on.
     fn zulip_hook(&self) -> Option<crate::zulip::Hook> {
         Some(crate::zulip::Hook {
+            surface: Arc::clone(self.zulip_surface.as_ref()?),
             zulip: Arc::clone(self.zulip.as_ref()?),
             store: Arc::clone(&self.store),
             refresh: self.refresh(),
@@ -63,7 +71,7 @@ impl App {
             github: Arc::clone(github),
             live: Arc::clone(&self.live),
             store: Arc::clone(&self.store),
-            sessions: crate::linear::ReviewSessions::new(&self.linear),
+            sessions: self.review_sessions(),
             refresh: self.refresh(),
         })
     }
@@ -78,7 +86,7 @@ impl App {
             gerrit: Arc::clone(gerrit),
             http: self.http.clone(),
             store: Arc::clone(&self.store),
-            sessions: crate::linear::ReviewSessions::new(&self.linear),
+            sessions: self.review_sessions(),
             refresh: self.refresh(),
         })
     }

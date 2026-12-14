@@ -2,7 +2,7 @@
 //! issue the pull request belongs to, so feedback on two pull requests of one issue never
 //! shares a session.
 
-use super::{Linear, start::start_turn};
+use super::Linear;
 use crate::{
     session::Registry,
     shared::{PullRequestRef, SessionRec},
@@ -43,65 +43,67 @@ impl Linear {
     }
 }
 
-/// Opens a Linear session on the issue for the pull request, records it, and starts its
-/// first turn with the opening's prompt.
-pub(super) async fn open_for_pull_request(
-    linear: &Arc<Registry<Linear>>,
-    opening: Opening<'_>,
-) -> Result<String> {
-    let surface = &linear.surface;
-    let Opening {
-        issue,
-        repo,
-        branch,
-        pull_request: pr,
-        title,
-        prompt,
-    } = opening;
-    let label = format!("{}#{}", pr.repo, pr.number);
-    let sid = {
-        // Linear may send the session's `created` webhook before this call returns; it
-        // waits here, and finds the session recorded as opened by mothership.
-        let guard = surface.opening.lock().await;
-        // A second mention that arrived while the first one opened the session joins it.
-        let existing = linear.instance().store.read_sessions(|s| {
-            let mut owning = s
-                .iter()
-                .filter(|(_, r)| (r.pull_request.as_ref()).is_some_and(|own| own.is(&pr)));
-            owning.next().map(|(sid, _)| sid.clone())
-        });
-        if let Some(sid) = existing {
-            drop(guard);
-            start_turn(linear, &sid, issue, prompt, None).await;
-            return Ok(sid);
+impl Linear {
+    /// Opens a Linear session on the issue for the pull request, records it, and starts its
+    /// first turn with the opening's prompt.
+    pub(super) async fn open_for_pull_request(
+        &self,
+        turns: &Arc<Registry<Self>>,
+        opening: Opening<'_>,
+    ) -> Result<String> {
+        let Opening {
+            issue,
+            repo,
+            branch,
+            pull_request: pr,
+            title,
+            prompt,
+        } = opening;
+        let label = format!("{}#{}", pr.repo, pr.number);
+        let sid = {
+            // Linear may send the session's `created` webhook before this call returns; it
+            // waits here, and finds the session recorded as opened by mothership.
+            let guard = self.opening.lock().await;
+            // A second mention that arrived while the first one opened the session joins it.
+            let existing = self.store.read_sessions(|s| {
+                let mut owning = s
+                    .iter()
+                    .filter(|(_, r)| (r.pull_request.as_ref()).is_some_and(|own| own.is(&pr)));
+                owning.next().map(|(sid, _)| sid.clone())
+            });
+            if let Some(sid) = existing {
+                drop(guard);
+                self.start_or_hold(turns, &sid, issue, prompt, None).await;
+                return Ok(sid);
+            }
+            // Every `created` webhook waits on this lock, so a call that hangs must not hold it.
+            // Should Linear still create the session after the timeout, its `created` webhook
+            // starts it as any other.
+            let create = self.api.graphql(
+                "mutation($input: AgentSessionCreateOnIssue!) { \
+                 agentSessionCreateOnIssue(input: $input) { success agentSession { id } } }",
+                json!({ "input": {
+                    "issueId": issue["id"],
+                    "externalUrls": [{ "label": label, "url": pr.url }],
+                } }),
+            );
+            let data = tokio::time::timeout(CREATE_TIMEOUT, create)
+                .await
+                .context("agentSessionCreateOnIssue timed out")??;
+            let sid = data["agentSessionCreateOnIssue"]["agentSession"]["id"]
+                .as_str()
+                .context("agentSessionCreateOnIssue returned no session")?
+                .to_string();
+            let rec = pull_request_rec(issue, repo, branch, pr.clone());
+            self.store.insert_session(&sid, rec);
+            sid
+        };
+        if let Err(e) = self.set_summary(&sid, &summary(&pr, title)).await {
+            tracing::warn!("[{sid}] naming the session after {label} failed: {e:#}");
         }
-        // Every `created` webhook waits on this lock, so a call that hangs must not hold it.
-        // Should Linear still create the session after the timeout, its `created` webhook
-        // starts it as any other.
-        let create = surface.api.graphql(
-            "mutation($input: AgentSessionCreateOnIssue!) { \
-             agentSessionCreateOnIssue(input: $input) { success agentSession { id } } }",
-            json!({ "input": {
-                "issueId": issue["id"],
-                "externalUrls": [{ "label": label, "url": pr.url }],
-            } }),
-        );
-        let data = tokio::time::timeout(CREATE_TIMEOUT, create)
-            .await
-            .context("agentSessionCreateOnIssue timed out")??;
-        let sid = data["agentSessionCreateOnIssue"]["agentSession"]["id"]
-            .as_str()
-            .context("agentSessionCreateOnIssue returned no session")?
-            .to_string();
-        let rec = pull_request_rec(issue, repo, branch, pr.clone());
-        linear.instance().store.insert_session(&sid, rec);
-        sid
-    };
-    if let Err(e) = surface.set_summary(&sid, &summary(&pr, title)).await {
-        tracing::warn!("[{sid}] naming the session after {label} failed: {e:#}");
+        self.start_or_hold(turns, &sid, issue, prompt, None).await;
+        Ok(sid)
     }
-    start_turn(linear, &sid, issue, prompt, None).await;
-    Ok(sid)
 }
 
 impl Linear {
@@ -109,7 +111,7 @@ impl Linear {
     /// nothing: the turn is already under way.
     pub(super) async fn opened_here(&self, sid: &str) -> bool {
         let _guard = self.opening.lock().await;
-        (self.api.store.session(sid)).is_some_and(|r| r.pull_request.is_some())
+        (self.store.session(sid)).is_some_and(|r| r.pull_request.is_some())
     }
 
     async fn set_summary(&self, sid: &str, summary: &str) -> Result<()> {

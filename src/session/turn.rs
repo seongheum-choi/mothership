@@ -54,7 +54,7 @@ impl<S: Surface> Registry<S> {
                 .map(|(_, ticket)| ticket)
                 .collect();
             let turn = Turn {
-                surface: &reg.surface,
+                surface: &*reg.surface,
                 instance: &reg.instance,
                 activities: &reg.activity,
                 key: &key,

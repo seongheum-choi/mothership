@@ -37,14 +37,14 @@ impl Linear {
             &cfg.home,
             &cfg.mise_bin,
             cfg.git_env.clone(),
-            &self.api.store,
+            &self.store,
             repo,
         );
         if let Some(mise) = mise {
             mise.start();
         }
         let branch = worktree::current_branch(&workspace).await.unwrap_or(branch);
-        self.api.store.update_session(key, |r| {
+        self.store.update_session(key, |r| {
             r.workspace = Some(workspace.clone());
             r.branch = Some(branch.clone());
         });
