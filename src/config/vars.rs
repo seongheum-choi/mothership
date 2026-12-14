@@ -1,4 +1,5 @@
-//! Raw setting values: the environment over `<home>/.env`, and the list formats they use.
+//! Raw setting values: the environment over systemd credentials over `<home>/.env`, and the
+//! list formats they use.
 
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -7,6 +8,9 @@ use std::{
 };
 
 pub(super) struct Vars {
+    /// The files systemd passed in `$CREDENTIALS_DIRECTORY`, each named for its key.
+    creds: HashMap<String, String>,
+    creds_dir: Option<PathBuf>,
     file: HashMap<String, String>,
     file_path: PathBuf,
 }
@@ -15,32 +19,53 @@ impl Vars {
     pub(super) fn load(home: &Path) -> Self {
         let file_path = home.join(".env");
         let file = parse_env(&std::fs::read_to_string(&file_path).unwrap_or_default());
-        Self { file, file_path }
+        let creds_dir = std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from);
+        let creds = creds_dir.as_deref().map_or_default(read_credentials);
+        Self {
+            creds,
+            creds_dir,
+            file,
+            file_path,
+        }
+    }
+
+    /// `$CREDENTIALS_DIRECTORY`, which agents must not read.
+    pub(super) fn credentials_dir(&self) -> Option<&Path> {
+        self.creds_dir.as_deref()
     }
 
     /// Keys added, removed or changed in `<home>/.env` since `old` read it, sorted, leaving out
-    /// `hot` ones and those the process environment sets, since the environment wins over the
-    /// file.
+    /// `hot` ones and those the process environment or a credential sets, since both win over
+    /// the file.
     pub(super) fn changed_since(&self, old: &Self, hot: &[&str]) -> Vec<String> {
         changed_keys(&old.file, &self.file, hot, |key| {
-            std::env::var_os(key).is_some()
+            std::env::var_os(key).is_some() || self.creds.contains_key(key)
         })
     }
 
     pub(super) fn get(&self, key: &str) -> Option<String> {
         std::env::var(key)
             .ok()
+            .or_else(|| self.creds.get(key).cloned())
             .or_else(|| self.file.get(key).cloned())
             .filter(|v| !v.is_empty())
     }
 
-    pub(super) fn require(&self, key: &str) -> Result<String> {
-        self.get(key).ok_or_else(|| {
-            anyhow!(
-                "missing required setting {key} (environment or {})",
+    /// Where a key's value may come from, for messages about a missing one.
+    fn sources(&self) -> String {
+        match &self.creds_dir {
+            Some(dir) => format!(
+                "environment, {} or {}",
+                dir.display(),
                 self.file_path.display()
-            )
-        })
+            ),
+            None => format!("environment or {}", self.file_path.display()),
+        }
+    }
+
+    pub(super) fn require(&self, key: &str) -> Result<String> {
+        self.get(key)
+            .ok_or_else(|| anyhow!("missing required setting {key} ({})", self.sources()))
     }
 
     /// The CLI in `key`, `default` when unset (see [`check_cli`]).
@@ -66,13 +91,39 @@ impl Vars {
                     return Some((key.clone(), value));
                 }
                 tracing::warn!(
-                    "AGENT_ENV lists {key}, but it has no value in the environment or {}",
-                    self.file_path.display()
+                    "AGENT_ENV lists {key}, but it has no value in the {}",
+                    self.sources()
                 );
                 None
             })
             .collect()
     }
+}
+
+/// Each file in `dir` as a key and its trimmed contents, as systemd's `LoadCredential=` and
+/// `LoadCredentialEncrypted=` lay them out. They are read at every reload, though they change
+/// only when the unit restarts.
+fn read_credentials(dir: &Path) -> HashMap<String, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tracing::warn!("cannot read CREDENTIALS_DIRECTORY {}: {e}", dir.display());
+            return HashMap::new();
+        }
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let key = entry.file_name().into_string().ok()?;
+            match std::fs::read_to_string(entry.path()) {
+                Ok(value) => Some((key, value.trim().to_string())),
+                Err(e) => {
+                    tracing::warn!("cannot read credential {key}: {e}");
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 /// Keys added, removed or changed between two readings of `.env`, sorted, leaving out `hot`
@@ -205,7 +256,8 @@ fn parse_env(text: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        changed_keys, check_cli, last_value, parse_env, parse_home_entries, parse_list, parse_paths,
+        Vars, changed_keys, check_cli, last_value, parse_env, parse_home_entries, parse_list,
+        parse_paths, read_credentials,
     };
     use std::{
         collections::HashMap,
@@ -217,6 +269,51 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect()
+    }
+
+    /// `PATH` is always in the environment; the other keys are in none.
+    #[test]
+    fn the_environment_wins_over_credentials_and_credentials_over_dotenv() {
+        let dir = std::env::temp_dir().join(format!("mothership-creds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (key, value) in [
+            ("PATH", "creds"),
+            ("MOTHERSHIP_T_CREDS", "creds\n"),
+            ("MOTHERSHIP_T_BOTH", "creds"),
+        ] {
+            std::fs::write(dir.join(key), value).unwrap();
+        }
+        let file = env(&[
+            ("PATH", "file"),
+            ("MOTHERSHIP_T_BOTH", "file"),
+            ("MOTHERSHIP_T_FILE", "file"),
+        ]);
+        let vars = Vars {
+            creds: read_credentials(&dir),
+            creds_dir: Some(dir.clone()),
+            file,
+            file_path: PathBuf::from("/nonexistent/.env"),
+        };
+        assert_eq!(vars.get("PATH"), std::env::var("PATH").ok());
+        assert_eq!(
+            vars.get("MOTHERSHIP_T_CREDS").as_deref(),
+            Some("creds"),
+            "a credential alone is a setting, its trailing newline dropped"
+        );
+        assert_eq!(vars.get("MOTHERSHIP_T_BOTH").as_deref(), Some("creds"));
+        assert_eq!(vars.get("MOTHERSHIP_T_FILE").as_deref(), Some("file"));
+        let err = vars.require("MOTHERSHIP_T_NONE").unwrap_err().to_string();
+        assert!(err.contains(&dir.display().to_string()), "{err}");
+
+        // A `.env` change to a key a credential sets changes nothing.
+        let old = Vars {
+            creds: vars.creds.clone(),
+            creds_dir: None,
+            file: env(&[("MOTHERSHIP_T_FILE", "old"), ("MOTHERSHIP_T_BOTH", "old")]),
+            file_path: PathBuf::new(),
+        };
+        assert_eq!(vars.changed_since(&old, &[]), ["MOTHERSHIP_T_FILE"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

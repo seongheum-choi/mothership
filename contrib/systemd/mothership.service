@@ -17,8 +17,9 @@
 # Backups and health check:                       mothership-backup.timer, mothership-health.timer (README)
 # Remove:                                          systemctl --user disable --now mothership
 #
-# Secrets stay in ~/.mothership/.env, which mothership loads itself; keep them
-# out of this unit. A user unit's PATH is minimal and wins over a PATH in .env,
+# Secrets stay in ~/.mothership/.env, which mothership loads itself, or move to
+# systemd credentials (README "Secrets in systemd credentials"); keep them out
+# of Environment= lines. A user unit's PATH is minimal and wins over a PATH in .env,
 # so list the directories the tools agents run (claude, codex, gh, git, mise,
 # cloudflared) live in. With mise, its shims directory covers mise-managed
 # tools; CODEX_BIN and CLAUDE_BIN in .env can still name absolute paths.
@@ -35,6 +36,11 @@ WorkingDirectory=%h/.mothership
 Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=always
 RestartSec=10
+# Secrets as encrypted credentials, one line per key, each made with
+#   systemd-creds encrypt --user --name=KEY - %h/.config/credstore.encrypted/KEY.cred
+# mothership reads $CREDENTIALS_DIRECTORY/KEY over .env; agents cannot read it.
+#LoadCredentialEncrypted=CLAUDE_CODE_OAUTH_TOKEN:%h/.config/credstore.encrypted/CLAUDE_CODE_OAUTH_TOKEN.cred
+#LoadCredentialEncrypted=GITHUB_APP_CLIENT_SECRET:%h/.config/credstore.encrypted/GITHUB_APP_CLIENT_SECRET.cred
 
 [Install]
 WantedBy=default.target
