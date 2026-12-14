@@ -80,7 +80,7 @@ fn shell_word(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gerrit::tests::event;
+    use crate::review::gerrit::tests::event;
 
     #[test]
     fn quotes_each_comment_with_its_reply_command() {

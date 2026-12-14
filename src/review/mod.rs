@@ -2,6 +2,8 @@
 //! instructions. Review feedback comes back through `github` or `gerrit`, which find the session
 //! it continues and hand it to [`intake`].
 
+pub mod gerrit;
+pub mod github;
 pub mod intake;
 pub mod text;
 

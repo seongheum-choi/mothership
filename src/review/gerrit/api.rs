@@ -95,7 +95,7 @@ fn s(v: &Value) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gerrit::tests::event;
+    use crate::review::gerrit::tests::event;
     use serde_json::json;
 
     #[test]

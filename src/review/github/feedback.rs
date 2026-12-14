@@ -176,7 +176,7 @@ fn mentions(text: &str, login: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::tests::origins;
+    use crate::review::github::tests::origins;
     use serde_json::json;
 
     fn user(login: &str, kind: &str) -> Value {
