@@ -169,7 +169,7 @@ pub fn confinement(
     codex: Option<&CodexHome>,
 ) -> Result<Vec<String>, String> {
     let mut workspace = vec![cwd.to_path_buf()];
-    workspace.extend(crate::sandbox::workspace_clone_git(cwd));
+    workspace.extend(crate::config::sandbox::workspace_clone_git(cwd));
     if Path::new(sandbox).file_name() == Some("bwrap".as_ref()) {
         seccomp::filter().ok_or("no seccomp filter for this architecture")?;
         let args = bwrap::args(settings, &workspace, own, codex);

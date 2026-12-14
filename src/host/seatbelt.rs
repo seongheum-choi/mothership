@@ -1,14 +1,14 @@
 //! A macOS Seatbelt profile (for `sandbox-exec -p`) carrying the same file rules as a
 //! session's Claude Code settings, for what mothership runs outside Claude Code's sandbox.
 
-use crate::sandbox::{EDIT, READ};
+use crate::config::sandbox::{EDIT, READ};
 use serde_json::Value;
 use std::{
     fmt::Write,
     path::{Path, PathBuf},
 };
 
-/// The profile for `settings` (see [`crate::sandbox::settings`]):
+/// The profile for `settings` (see [`crate::config::sandbox::settings`]):
 /// - its `Read(…)` deny rules deny reading those paths;
 /// - writing is denied everywhere but `workspace` (dropped when the bare `Edit` rule makes
 ///   the session read-only), its `allowWrite` paths and the `always` filters;

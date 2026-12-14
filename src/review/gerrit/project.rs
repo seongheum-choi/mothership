@@ -1,7 +1,7 @@
 //! Which of this instance's git repositories a Gerrit project is: those whose `origin` is that
 //! project on the host in `GERRIT_URL`.
 
-use crate::repos::{Repo, origin_url};
+use crate::config::repos::{Repo, origin_url};
 
 /// Repository names (as in `repos.json`) and their Gerrit projects, replaced whole when the
 /// repository list is reloaded.

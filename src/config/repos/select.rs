@@ -179,7 +179,7 @@ pub(super) fn same(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repos::tests::two;
+    use crate::config::repos::tests::two;
     use std::path::PathBuf;
 
     #[test]

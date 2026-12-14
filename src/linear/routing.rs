@@ -2,8 +2,10 @@
 
 use super::{Api, Linear, activity::thought, prerouting::pre_routing_repo};
 use crate::{
-    modes,
-    repos::{self, IssueFacts, Ref, Repo},
+    config::{
+        modes,
+        repos::{self, IssueFacts, Ref, Repo},
+    },
     session::choice,
 };
 use serde_json::Value;

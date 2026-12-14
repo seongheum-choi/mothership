@@ -1,7 +1,7 @@
 //! Where a session from before repository routing works: the repository its worktree was cut
 //! from, or once that worktree is gone, the one that has its branch.
 
-use crate::{repos::Repo, sessions};
+use crate::{config::repos::Repo, sessions};
 use std::path::Path;
 
 /// The repository of a session that recorded a worktree or a branch but no repository, and

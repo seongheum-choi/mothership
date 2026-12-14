@@ -11,7 +11,7 @@
 use super::{clone::origin, upstream::Upstream};
 use crate::host::process::{self, RunDir};
 use crate::{
-    repos::Repo,
+    config::repos::Repo,
     store::{Store, remove_if_present, write_private},
 };
 use sha2::{Digest, Sha256};

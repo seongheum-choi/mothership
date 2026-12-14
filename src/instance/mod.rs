@@ -13,8 +13,7 @@ pub use tmp::TmpRoot;
 
 use crate::{
     agent::limit,
-    config::{Config, Live, ModelDefaults},
-    repos::Repo,
+    config::{Config, Live, ModelDefaults, repos::Repo},
     shared::{Runner, SessionRec},
     store::Store,
 };

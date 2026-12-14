@@ -2,7 +2,7 @@
 //! which session owns a pull request or a Gerrit topic.
 
 use crate::{
-    repos::{self, Repo},
+    config::repos::{self, Repo},
     shared::{PullRequestRef, SessionRec},
     store::Store,
     worktree,

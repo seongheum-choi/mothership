@@ -3,7 +3,7 @@
 //! profile's counterpart (`seatbelt.rs`), made of mounts instead of rules.
 
 use super::seatbelt::{self, PROTECTED_DIRS, PROTECTED_FILES};
-use crate::sandbox::{EDIT, READ};
+use crate::config::sandbox::{EDIT, READ};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -26,7 +26,7 @@ enum Access {
     Writable,
 }
 
-/// The arguments before the program for `settings` (see [`crate::sandbox::settings`]), with
+/// The arguments before the program for `settings` (see [`crate::config::sandbox::settings`]), with
 /// [`seatbelt::profile`]'s rules:
 /// - the filesystem is read-only, and what its `Read(…)` deny rules name is hidden: a directory
 ///   behind an empty read-only one, a file behind `/dev/null`;

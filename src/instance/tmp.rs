@@ -80,14 +80,14 @@ impl TmpRoot {
         }
         let own = self.session(key);
         let shared = PathBuf::from(format!("/tmp/claude-{}", self.uid));
-        let mut rules = crate::sandbox::deny_others(&self.dir, &own);
+        let mut rules = crate::config::sandbox::deny_others(&self.dir, &own);
         let mut denied = vec![shared.clone()];
         if let (Some(root), Some(own), Some(shared)) = (
             private_alias(&self.dir),
             private_alias(&own),
             private_alias(&shared),
         ) {
-            rules.extend(crate::sandbox::deny_others(&root, &own));
+            rules.extend(crate::config::sandbox::deny_others(&root, &own));
             denied.push(shared);
         }
         for dir in denied {
