@@ -5,7 +5,6 @@ mod agent;
 mod app;
 mod cli;
 mod config;
-mod control;
 mod directive;
 mod host;
 mod instance;
@@ -90,7 +89,7 @@ async fn serve() -> Result<()> {
         .await
         .with_context(|| format!("binding {}", app.cfg.bind))?;
     // After the port: a second instance on this home stops there, before it takes the socket.
-    let control = control::listen(&app.cfg.home, app.control())
+    let control = cli::control::listen(&app.cfg.home, app.control())
         .inspect_err(|e| tracing::warn!("`mothership session` is off: {e:#}"))
         .is_ok();
     tracing::info!(
@@ -109,7 +108,7 @@ async fn serve() -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     if control {
-        control::remove(&app.cfg.home);
+        cli::control::remove(&app.cfg.home);
     }
     app.shutdown(Duration::from_secs(10)).await;
     tracing::info!("shutdown complete");
