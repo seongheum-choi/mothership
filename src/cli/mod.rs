@@ -29,7 +29,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    Serve,
+    Serve {
+        password_stdin: bool,
+    },
     Help,
     Session(Session),
     /// Not for people: what a restricted Linux run starts in its network namespace (see
@@ -69,7 +71,12 @@ impl Command {
         }
         let issue = |s: &str| (!s.starts_with('-')).then(|| s.to_string());
         Some(match args.as_slice() {
-            [] => Self::Serve,
+            [] => Self::Serve {
+                password_stdin: false,
+            },
+            [crate::config::git_credentials::PASSWORD_STDIN] => Self::Serve {
+                password_stdin: true,
+            },
             ["help"] => Self::Help,
             ["session", "status", key] => Self::Session(Session::Status { issue: issue(key)? }),
             ["session", "reply", key] => Self::Session(Session::Reply {
@@ -151,7 +158,19 @@ mod tests {
 
     #[test]
     fn runs_the_service_without_arguments() {
-        assert_eq!(parse(&[]), Some(Command::Serve));
+        assert_eq!(
+            parse(&[]),
+            Some(Command::Serve {
+                password_stdin: false
+            })
+        );
+        assert_eq!(
+            parse(&["--gerrit-password-stdin"]),
+            Some(Command::Serve {
+                password_stdin: true
+            })
+        );
+        assert_eq!(parse(&["--gerrit-password-stdin", "value"]), None);
     }
 
     #[test]

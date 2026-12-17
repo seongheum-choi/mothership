@@ -492,6 +492,10 @@ fn record(entry: &Value) {
 }
 
 fn gerrit_leak() -> bool {
-    std::env::vars()
-        .any(|(k, v)| k == "GERRIT_HTTP_PASSWORD" || v.contains(crate::gerrit::HTTP_PASSWORD))
+    std::env::vars().any(|(k, v)| {
+        matches!(
+            k.as_str(),
+            "GERRIT_HTTP_PASSWORD" | "MOTHERSHIP_GERRIT_PASSWORD_STDIN"
+        ) || v.contains(crate::gerrit::HTTP_PASSWORD)
+    })
 }

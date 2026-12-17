@@ -28,6 +28,7 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
     run(&tmp, &["init", "-q", "-b", "main", "src"]);
     run(&src, &["commit", "-q", "--allow-empty", "-m", "first"]);
     run(&tmp, &["clone", "-q", "--bare", "src", "origin.git"]);
+    run(&origin, &["config", "receive.advertisePushOptions", "true"]);
     run(&tmp, &["clone", "-q", "origin.git", "clone"]);
     let url = http::authenticated_origin(origin.clone()).await;
     run(
@@ -94,10 +95,7 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
     let seen = http::bash_proxy(router, &mut agent).await;
     #[cfg(not(target_os = "linux"))]
     drop(router);
-    push(&fresh, &agent, "HEAD:refs/for/main%topic=A-2", true).await;
-    push(&fresh, &agent, ":refs/for/main%topic=A-2", false).await;
-    push(&fresh, &agent, "HEAD:refs/heads/other", false).await;
-    push(&fresh, &agent, "HEAD:refs/meta/config", false).await;
+    check_pushes(&fresh, &agent).await;
     #[cfg(target_os = "linux")]
     check_bash(&tmp, agent, &seen).await;
     assert_eq!(
@@ -107,18 +105,48 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-async fn push(dir: &Path, env: &[(String, String)], target: &str, allowed: bool) {
+async fn check_pushes(dir: &Path, env: &[(String, String)]) {
+    for option in ["submit", "l=Code-Review+2", "topic=A-2"] {
+        push(
+            dir,
+            env,
+            &["-o", option, "origin", "HEAD:refs/for/main"],
+            Some("git push -o is disabled"),
+        )
+        .await;
+    }
+    for magic in ["l=Code-Review+2,submit", "merged", "topic=x,notify=ALL"] {
+        push(
+            dir,
+            env,
+            &["origin", &format!("HEAD:refs/for/main%{magic}")],
+            Some("only topic"),
+        )
+        .await;
+    }
+    push(dir, env, &["origin", "HEAD:refs/for/main%topic=A-2"], None).await;
+    for target in [
+        ":refs/for/main%topic=A-2",
+        "HEAD:refs/heads/other",
+        "HEAD:refs/meta/config",
+    ] {
+        push(dir, env, &["origin", target], Some("403")).await;
+    }
+}
+
+async fn push(dir: &Path, env: &[(String, String)], args: &[&str], error: Option<&str>) {
     let out = tokio::process::Command::new("git")
         .current_dir(dir)
         .envs(env.iter().cloned())
-        .args(["push", "origin", target])
+        .arg("push")
+        .args(args)
         .output()
         .await
         .unwrap();
-    assert_eq!(out.status.success(), allowed, "{out:?}");
-    if !allowed {
+    assert_eq!(out.status.success(), error.is_none(), "{out:?}");
+    if let Some(reason) = error {
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("403"),
+            String::from_utf8_lossy(&out.stderr).contains(reason),
             "{out:?}"
         );
     }

@@ -85,7 +85,10 @@ async fn forward(State(g): State<Arc<Gateway>>, request: Request) -> Result<Resp
                 if parts.headers.contains_key(header::CONTENT_ENCODING) {
                     return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
                 }
-                super::receive::checked(body).await?
+                match super::receive::checked(body).await {
+                    Ok(stream) => stream,
+                    Err(response) => return Ok(*response),
+                }
             } else {
                 reqwest::Body::wrap_stream(body.into_data_stream())
             };
