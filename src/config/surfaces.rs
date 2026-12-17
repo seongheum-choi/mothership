@@ -134,7 +134,10 @@ impl GerritConfig {
     /// On when `GERRIT_URL` is set, which then needs the account's HTTP credentials. Review
     /// feedback is on when `GERRIT_WEBHOOK_TOKEN` is set, which then needs
     /// `GERRIT_TRUSTED_EMAILS`.
-    pub(super) fn from_vars(vars: &Vars) -> Result<Option<Self>> {
+    pub(super) fn from_vars(
+        vars: &Vars,
+        inherited_password: Option<String>,
+    ) -> Result<Option<Self>> {
         let Some(url) = vars.get("GERRIT_URL") else {
             return Ok(None);
         };
@@ -153,7 +156,10 @@ impl GerritConfig {
         Ok(Some(Self {
             url: url.trim_end_matches('/').to_string(),
             username,
-            http_password: vars.require(super::git_credentials::PASSWORD)?,
+            http_password: match inherited_password {
+                Some(password) => password,
+                None => vars.require(super::git_credentials::PASSWORD)?,
+            },
             webhook_token,
             trusted_emails,
             mention,

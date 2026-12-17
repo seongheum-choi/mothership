@@ -44,13 +44,15 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(mut cfg: Config) -> Result<Arc<Self>> {
-        if let Some(gerrit) = &cfg.gerrit {
-            cfg.gerrit_proxy = Some(
+    pub fn new(cfg: Config) -> Result<Arc<Self>> {
+        let proxy = cfg
+            .gerrit
+            .as_ref()
+            .map(|gerrit| {
                 crate::review::gerrit::proxy::start(gerrit, crate::host::gerrit_socket(&cfg))
-                    .context("starting the Gerrit proxy")?,
-            );
-        }
+            })
+            .transpose()
+            .context("starting the Gerrit proxy")?;
         let cfg = Arc::new(cfg);
         std::fs::create_dir_all(&cfg.home)
             .with_context(|| format!("creating {}", cfg.home.display()))?;
@@ -99,11 +101,14 @@ impl App {
             Arc::clone(&live),
             Arc::clone(&store),
             tmp,
-            turn_env(github_user.clone()),
+            crate::instance::TurnEnv {
+                github: github_env(github_user.clone()),
+                gerrit: proxy,
+            },
             bin_dirs.clone(),
             on_repos(&cfg, github.clone(), gerrit.clone()),
         ));
-        let settings = crate::linear::Settings::of(&cfg, bin_dirs);
+        let settings = crate::linear::Settings::of(&cfg, bin_dirs, instance.git_env());
         let linear_surface = Arc::new(Linear::new(
             api,
             settings,
@@ -173,7 +178,7 @@ impl App {
 
 /// The GitHub App user token as `GH_TOKEN`, when there is one; without it agents keep
 /// `AGENT_ENV`'s.
-fn turn_env(user: Option<Arc<UserToken>>) -> crate::instance::TurnEnv {
+fn github_env(user: Option<Arc<UserToken>>) -> crate::instance::GithubEnv {
     Box::new(move || {
         let user = user.clone();
         Box::pin(async move {

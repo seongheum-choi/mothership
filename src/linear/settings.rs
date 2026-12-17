@@ -26,7 +26,7 @@ pub struct Settings {
 
 impl Settings {
     /// The Linear surface's part of `cfg`, with the reply wrappers' `bin_dirs`.
-    pub fn of(cfg: &Config, bin_dirs: Vec<PathBuf>) -> Self {
+    pub fn of(cfg: &Config, bin_dirs: Vec<PathBuf>, git_env: Vec<(String, String)>) -> Self {
         Self {
             home: cfg.home.clone(),
             agent_name: cfg.agent_name.clone(),
@@ -36,7 +36,7 @@ impl Settings {
             worktrees_dir: cfg.worktrees_dir.clone(),
             mise_bin: cfg.agent.mise_bin.clone(),
             gerrit_url: cfg.gerrit.as_ref().map(|g| g.url.clone()),
-            git_env: cfg.gerrit_proxy.as_ref().map_or_default(|p| p.git_env()),
+            git_env,
             bin_dirs,
         }
     }

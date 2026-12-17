@@ -113,7 +113,6 @@ impl Agent {
         let mut child = cmd
             .current_dir(&launch.cwd)
             .env_remove("CLAUDECODE")
-            .env_remove(crate::config::git_credentials::PASSWORD)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)

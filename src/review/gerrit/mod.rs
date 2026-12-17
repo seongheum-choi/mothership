@@ -14,8 +14,10 @@ mod git_test;
 mod project;
 mod prompt;
 pub mod proxy;
+mod receive;
 mod reply;
 mod route;
+mod target;
 
 use crate::{
     config::{GerritConfig, repos::Repo},

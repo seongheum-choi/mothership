@@ -52,11 +52,7 @@ impl Instance {
             mise: (launch.git.as_ref())
                 .and_then(|g| crate::config::repos::owning(&self.repos(), &g.clone).cloned())
                 .and_then(|repo| {
-                    let git_env = self
-                        .cfg
-                        .gerrit_proxy
-                        .as_ref()
-                        .map_or_default(|p| p.git_env());
+                    let git_env = self.git_env();
                     let bin = &agent.mise_bin;
                     host::MiseInstall::of(&self.cfg.home, bin, git_env, &self.store, &repo)
                 }),

@@ -33,8 +33,13 @@ pub type OnRepos = Box<dyn Fn(&[Repo]) + Send + Sync>;
 
 /// The variables each turn's agent gets fresh at its launch, in place of those `AGENT_ENV`
 /// forwarded: the GitHub App user token as `GH_TOKEN`, refreshed when it is close to expiring.
-pub type TurnEnv =
+pub type GithubEnv =
     Box<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<(String, String)>> + Send>> + Send + Sync>;
+
+pub struct TurnEnv {
+    pub github: GithubEnv,
+    pub gerrit: Option<Arc<crate::config::git_credentials::Proxy>>,
+}
 
 pub struct Instance {
     /// Settings read at startup.
@@ -98,18 +103,37 @@ impl Instance {
         instance
     }
 
-    /// Puts the variables [`TurnEnv`] gives this turn in `env`, in place of those `AGENT_ENV`
-    /// forwarded. Keep the returned Gerrit grant until the last host run stops.
+    /// A fetch before the turn starts uses the service's own read-only grant.
+    pub fn git_env(&self) -> Vec<(String, String)> {
+        self.turn_env
+            .gerrit
+            .as_ref()
+            .map_or_default(|proxy| proxy.git_env())
+    }
+
+    /// Keep the Gerrit grant until the last host run stops. Only a configured main clone
+    /// identifies the project, never a worktree's own remote or an agent-supplied URL.
     pub async fn set_turn_env(
         &self,
-        env: &mut Vec<(String, String)>,
+        key: &str,
+        launch: &mut crate::agent::Launch,
     ) -> Option<crate::config::git_credentials::Access> {
-        replace_env(env, (self.turn_env)().await);
-        let gerrit = self.cfg.gerrit.as_ref()?;
-        if !self.egress.permits_url(&gerrit.url) {
+        replace_env(&mut launch.env, (self.turn_env.github)().await);
+        let proxy = self.turn_env.gerrit.as_ref()?;
+        if !self.egress.permits_url(&self.cfg.gerrit.as_ref()?.url) {
             return None;
         }
-        self.cfg.gerrit_proxy.as_ref().map(|proxy| proxy.grant(env))
+        let origin = crate::config::repos::origin_url(&launch.git.as_ref()?.clone)
+            .inspect_err(|e| tracing::warn!("[{key}] Gerrit access unavailable: {e:#}"))
+            .ok()?;
+        let grant = proxy.grant(&mut launch.env, &origin)?;
+        #[cfg(target_os = "linux")]
+        if let Some(domains) =
+            launch.settings["sandbox"]["network"]["allowedDomains"].as_array_mut()
+        {
+            domains.push(serde_json::json!(crate::config::git_credentials::LOOPBACK));
+        }
+        Some(grant)
     }
 
     /// The repositories in effect now; hold on to the list for a consistent view.

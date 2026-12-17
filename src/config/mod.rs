@@ -4,6 +4,7 @@
 //! `<home>`, and the sandbox rules and ingress tunnel made from the settings.
 
 pub mod accounts;
+pub mod gerrit_project;
 pub mod git_credentials;
 mod model;
 pub mod modes;
@@ -59,8 +60,6 @@ pub struct Config {
     /// `GITHUB_APP_CLIENT_ID`: the app whose user token agents get as `GH_TOKEN`.
     pub github_app: Option<GitHubAppConfig>,
     pub gerrit: Option<GerritConfig>,
-    /// Set by the composition root when it binds the Gerrit listener.
-    pub gerrit_proxy: Option<std::sync::Arc<git_credentials::Proxy>>,
     pub worktrees_dir: PathBuf,
     pub agent: AgentConfig,
     /// Extra MCP config files for every session, next to the Linear one.
@@ -103,7 +102,7 @@ pub struct AgentConfig {
 }
 
 impl Config {
-    pub fn load() -> Result<Self> {
+    pub fn load(inherited_password: Option<String>) -> Result<Self> {
         let user_home = user_home()?;
         let home = home_of(&user_home);
         let vars = Vars::load(&home);
@@ -117,7 +116,7 @@ impl Config {
             .transpose()?;
         let zulip = ZulipConfig::from_vars(&vars)?;
         let github = GitHubConfig::from_vars(&vars)?;
-        let gerrit = GerritConfig::from_vars(&vars)?;
+        let gerrit = GerritConfig::from_vars(&vars, inherited_password)?;
         let tunnel = vars
             .get("CLOUDFLARE_TOKEN")
             .map(|token| Tunnel::Cloudflare {
@@ -148,7 +147,6 @@ impl Config {
             github,
             github_app: GitHubAppConfig::from_vars(&vars),
             gerrit,
-            gerrit_proxy: None,
             worktrees_dir: vars
                 .get("WORKTREES_DIR")
                 .map_or_else(|| home.join("worktrees"), PathBuf::from),

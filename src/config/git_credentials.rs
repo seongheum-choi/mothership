@@ -4,12 +4,64 @@ use std::sync::{Arc, Mutex};
 
 pub const PASSWORD: &str = "GERRIT_HTTP_PASSWORD";
 
+/// Mutating the process environment is unsafe in Rust 2024. Before starting any threads,
+/// exec the service with a clean environment and its inherited password in an anonymous pipe.
+/// The service does not otherwise use stdin. The writer closes before exec.
+pub fn take_password() -> anyhow::Result<Option<String>> {
+    use anyhow::Context;
+    use std::{
+        io::{Read, Write},
+        os::unix::process::CommandExt,
+    };
+
+    const PIPE: &str = "MOTHERSHIP_GERRIT_PASSWORD_STDIN";
+    if let Some(value) = std::env::var_os(PASSWORD) {
+        let (reader, mut writer) = std::io::pipe().context("creating the Gerrit password pipe")?;
+        // No reader until exec. Fail instead of blocking for an oversized setting.
+        rustix::fs::fcntl_setfl(&writer, rustix::fs::OFlags::NONBLOCK)
+            .context("setting the Gerrit password pipe nonblocking")?;
+        writer
+            .write_all(value.as_encoded_bytes())
+            .context("writing the Gerrit password pipe")?;
+        drop(writer);
+        let exe = std::env::current_exe().context("locating mothership")?;
+        let error = std::process::Command::new(exe)
+            .env_remove(PASSWORD)
+            .env(PIPE, "1")
+            .stdin(reader)
+            .exec();
+        return Err(error).context("restarting without the inherited Gerrit password");
+    }
+    if std::env::var_os(PIPE).is_none() {
+        return Ok(None);
+    }
+    let mut password = String::new();
+    std::io::stdin()
+        .read_to_string(&mut password)
+        .context("reading the Gerrit password pipe")?;
+    Ok(Some(password))
+}
+
+/// Linux Claude Bash runs in a fresh network namespace. Its HTTP proxy bypasses
+/// 127.0.0.1, so use a distinct loopback address reached through that proxy.
+pub const LOOPBACK: &str = if cfg!(target_os = "linux") {
+    "127.0.0.2"
+} else {
+    "127.0.0.1"
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scope {
+    Fetch,
+    Project(String),
+}
+
 pub struct Proxy {
     upstream: String,
     with_user: String,
     local: String,
     service: String,
-    turns: Mutex<Vec<String>>,
+    turns: Mutex<Vec<(String, String)>>,
 }
 
 pub struct Access {
@@ -23,7 +75,7 @@ impl Drop for Access {
             .turns
             .lock()
             .expect("Gerrit tokens poisoned")
-            .retain(|t| t != &self.token);
+            .retain(|(t, _)| t != &self.token);
     }
 }
 
@@ -37,41 +89,48 @@ impl Proxy {
         Arc::new(Self {
             upstream,
             with_user: named.into(),
-            local: format!("http://127.0.0.1:{port}"),
+            local: format!("http://{LOOPBACK}:{port}"),
             service: crate::store::random_hex(32),
             turns: Mutex::default(),
         })
     }
 
-    pub fn admits(&self, given: &str, fetch: bool) -> bool {
+    pub fn scope(&self, given: &str) -> Option<Scope> {
         let matches =
             |t: &String| crate::shared::signature::constant_time_eq(given.as_bytes(), t.as_bytes());
-        (fetch && matches(&self.service))
-            || self
-                .turns
-                .lock()
-                .expect("Gerrit tokens poisoned")
-                .iter()
-                .any(matches)
+        if matches(&self.service) {
+            return Some(Scope::Fetch);
+        }
+        self.turns
+            .lock()
+            .expect("Gerrit tokens poisoned")
+            .iter()
+            .find(|(token, _)| matches(token))
+            .map(|(_, project)| Scope::Project(project.clone()))
     }
 
     /// Keep the grant alive through retries and host runs, then revoke it with the turn.
-    pub fn grant(self: &Arc<Self>, env: &mut Vec<(String, String)>) -> Access {
+    pub fn grant(
+        self: &Arc<Self>,
+        env: &mut Vec<(String, String)>,
+        origin: &str,
+    ) -> Option<Access> {
+        let project = super::gerrit_project::for_grant(origin, &self.upstream)?;
         let token = crate::store::random_hex(32);
         self.turns
             .lock()
             .expect("Gerrit tokens poisoned")
-            .push(token.clone());
+            .push((token.clone(), project));
         self.configure(env, &token);
         env.extend([
             ("GERRIT_URL".into(), self.upstream.clone()),
             ("MOTHERSHIP_GERRIT_PROXY".into(), self.local.clone()),
             ("MOTHERSHIP_GERRIT_TOKEN".into(), token.clone()),
         ]);
-        Access {
+        Some(Access {
             proxy: self.clone(),
             token,
-        }
+        })
     }
 
     /// The service's own fetches may run outside a turn.
@@ -89,7 +148,7 @@ impl Proxy {
             .unwrap_or(0);
         let git = format!("{}/git/", self.local);
         // Match a whole URL prefix. Keep the grant out of remote URLs and FETCH_HEAD.
-        let settings = [
+        let mut settings = vec![
             (format!("url.{git}.insteadOf"), self.with_user.clone()),
             (
                 format!("url.{git}.insteadOf"),
@@ -102,6 +161,10 @@ impl Proxy {
             (format!("http.{git}.followRedirects"), "false".into()),
             (format!("credential.{}.helper", self.local), String::new()),
         ];
+        if token == self.service {
+            // A service fetch never needs the sandbox HTTP proxy, even on Linux.
+            settings.push((format!("http.{git}.proxy"), String::new()));
+        }
         env.push((
             "GIT_CONFIG_COUNT".into(),
             (count + settings.len()).to_string(),
@@ -122,7 +185,10 @@ mod tests {
     fn grant_appends_git_settings_and_expires_with_the_turn() {
         let proxy = Proxy::new("https://example.org/gerrit".into(), "bot", 9001);
         let mut env = vec![("GIT_CONFIG_COUNT".into(), "2".into())];
-        let grant = proxy.grant(&mut env);
+        assert!(proxy.grant(&mut env, "https://other/app").is_none());
+        let grant = proxy
+            .grant(&mut env, "https://example.org/gerrit/a/team/app")
+            .unwrap();
         let token = last_value(&env, "MOTHERSHIP_GERRIT_TOKEN").unwrap();
         assert_eq!(last_value(&env, "GIT_CONFIG_COUNT"), Some("7"));
         assert_eq!(
@@ -133,11 +199,10 @@ mod tests {
             last_value(&env, "GIT_CONFIG_VALUE_3"),
             Some("https://example.org/gerrit/")
         );
-        assert!(proxy.admits(token, false));
-        assert!(!proxy.admits("", true));
+        assert_eq!(proxy.scope(token), Some(Scope::Project("team/app".into())));
+        assert_eq!(proxy.scope(""), None);
         drop(grant);
-        assert!(!proxy.admits(token, true));
-        assert!(proxy.admits(&proxy.service, true));
-        assert!(!proxy.admits(&proxy.service, false));
+        assert_eq!(proxy.scope(token), None);
+        assert_eq!(proxy.scope(&proxy.service), Some(Scope::Fetch));
     }
 }

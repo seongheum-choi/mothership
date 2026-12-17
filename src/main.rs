@@ -25,7 +25,10 @@ use std::time::Duration;
 /// the home directory or the port of the instance that is already running.
 fn main() -> Result<ExitCode> {
     match cli::Command::parse(std::env::args().skip(1)) {
-        Some(cli::Command::Serve) => serve().map(|()| ExitCode::SUCCESS),
+        Some(cli::Command::Serve) => {
+            let inherited = config::git_credentials::take_password()?;
+            serve(inherited).map(|()| ExitCode::SUCCESS)
+        }
         Some(cli::Command::Session(session)) => cli::session(session),
         Some(cli::Command::Help) => Ok(cli::usage(true)),
         Some(cli::Command::EgressBridge { socket, port, argv }) => {
@@ -36,15 +39,15 @@ fn main() -> Result<ExitCode> {
 }
 
 #[tokio::main]
-async fn serve() -> Result<()> {
+async fn serve(inherited: Option<String>) -> Result<()> {
     tracing_subscriber::fmt()
         .with_target(false)
         .with_ansi(std::io::stdout().is_terminal()) // plain text in pm2/systemd logs
         .init();
-    let mut cfg = config::Config::load()?;
-    // An inherited password would otherwise remain readable through /proc/<pid>/environ.
+    let mut cfg = config::Config::load(inherited)?;
+    // Protect service memory even when the password came from a file.
     #[cfg(target_os = "linux")]
-    if std::env::var_os(config::git_credentials::PASSWORD).is_some() {
+    if cfg.gerrit.is_some() {
         rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
             .context("protecting the service environment")?;
     }
