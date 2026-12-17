@@ -2,9 +2,9 @@
 //! the session.
 
 use crate::{
-    gerrit,
+    fake::{HOLD, RELEASE},
     harness::{Ctx, GERRIT_TOKEN, GERRIT_TRUSTED, Harness, Setup, Skipped, eventually},
-    scenarios::{Scenario, argv, created, flag, issue, scenarios},
+    scenarios::{Scenario, argv, created, flag, issue, prompted, scenarios},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
     gerrit_sessions_push_for_review_and_reply,
+    gerrit_password_stays_out_of_codex,
     gerrit_review_continues_the_session_of_its_topic,
 ];
 
@@ -23,13 +24,18 @@ const ORIGIN: &str = "ssh://acme-bot@127.0.0.1:29418/team/app";
 /// agent gets for this mock; returns its exit code. Async: the mock it calls runs on this
 /// runtime, which may have a single worker.
 async fn gerrit_reply(h: &Harness, args: &[&str], body: &str) -> Result<i32> {
-    let url = &h.gerrit.as_ref().context("gerrit is on")?.url;
+    let agent = h.prompt_with("context of SH-30").await?;
     let script = h.home.join(".mothership/gerrit-reply/gerrit-reply");
     let mut child = tokio::process::Command::new(script)
         .args(args)
-        .env("GERRIT_URL", url)
-        .env("GERRIT_USERNAME", gerrit::USERNAME)
-        .env("GERRIT_HTTP_PASSWORD", gerrit::HTTP_PASSWORD)
+        .env(
+            "MOTHERSHIP_GERRIT_PROXY",
+            agent["proxy"].as_str().context("proxy")?,
+        )
+        .env(
+            "MOTHERSHIP_GERRIT_TOKEN",
+            agent["grant"].as_str().context("grant")?,
+        )
         .stdin(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
@@ -50,6 +56,72 @@ fn installed(tool: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(tool).is_file()))
 }
 
+async fn check_proxy(call: &Value) -> Result<()> {
+    ensure!(
+        call["gerrit_leak"] == false,
+        "agent inherited a Gerrit password"
+    );
+    let proxy = call["proxy"].as_str().context("proxy")?;
+    let grant = call["grant"].as_str().context("grant")?;
+    let client = reqwest::Client::new();
+    let lookup = format!("{proxy}/commit/{}", "a".repeat(40));
+    ensure!(
+        client
+            .get(&lookup)
+            .bearer_auth("wrong")
+            .send()
+            .await?
+            .status()
+            == 401
+    );
+    ensure!(
+        client
+            .get(&lookup)
+            .bearer_auth(grant)
+            .send()
+            .await?
+            .text()
+            .await?
+            .contains("_number")
+    );
+    ensure!(
+        client
+            .get(format!("{proxy}/a/accounts/self"))
+            .bearer_auth(grant)
+            .send()
+            .await?
+            .status()
+            == 403
+    );
+    Ok(())
+}
+
+async fn gerrit_password_stays_out_of_codex(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            gerrit: true,
+            env: vec![("AGENT_ENV", "FAKE_LOG,GERRIT_HTTP_PASSWORD".into())],
+            ..Setup::default()
+        },
+    )
+    .await?;
+    std::fs::write(h.home.join(".mothership/.env"), "AGENT_RUNNER=codex\n")?;
+    let issue = issue(32, "Ship it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s32", &issue, "context of SH-32")).await? == 200);
+    let call = h.prompt_with("context of SH-32").await?;
+    ensure!(call["tool"] == "codex" && call["gerrit_leak"] == false);
+    ensure!(
+        call["env"]
+            .as_array()
+            .context("Codex environment")?
+            .iter()
+            .any(|key| key == "MOTHERSHIP_GERRIT_TOKEN")
+    );
+    Ok(())
+}
+
 /// With `REVIEW_BACKEND=gerrit`, sessions are told to push to `refs/for/` with the issue key as
 /// topic. `gerrit-reply` answers a comment in its thread, resolving it, starts a new unresolved
 /// comment on a line with `--new`, or answers the patch set, all tagged so mothership can tell
@@ -60,14 +132,22 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
     }
     let setup = Setup {
         gerrit: true,
-        env: vec![("REVIEW_BACKEND", "gerrit".into())],
+        env: vec![
+            ("REVIEW_BACKEND", "gerrit".into()),
+            ("AGENT_ENV", "FAKE_LOG,GERRIT_HTTP_PASSWORD".into()),
+        ],
         ..Setup::default()
     };
     let h = Harness::start(&ctx, setup).await?;
     let issue = issue(30, "Ship it.");
     h.mock.add_issue(&issue);
-    ensure!(h.linear(created("s30", &issue, "context of SH-30")).await? == 200);
+    ensure!(
+        h.linear(created("s30", &issue, &format!("context of SH-30 {HOLD}")))
+            .await?
+            == 200
+    );
     let call = h.prompt_with("context of SH-30").await?;
+    check_proxy(&call).await?;
     let args = argv(&call);
     let system_prompt = flag(&args, "--append-system-prompt")?;
     ensure!(
@@ -132,6 +212,7 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
         ),
     ];
     ensure!(reviews == want, "{reviews:#?}");
+    ensure!(h.linear(prompted("s30", &issue, RELEASE)).await? == 200);
     Ok(())
 }
 

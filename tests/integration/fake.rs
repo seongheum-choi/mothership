@@ -97,6 +97,9 @@ pub fn claude() -> ExitCode {
         }
         record(&json!({
             "tool": "claude",
+            "gerrit_leak": gerrit_leak(),
+            "proxy": std::env::var("MOTHERSHIP_GERRIT_PROXY").ok(),
+            "grant": std::env::var("MOTHERSHIP_GERRIT_TOKEN").ok(),
             "pid": pid,
             "account": account,
             "leaked": std::env::vars().any(|(key, value)| key == "CLAUDE_CODE_OAUTH_TOKENS"
@@ -193,6 +196,7 @@ pub fn codex() -> ExitCode {
     let pid = std::process::id();
     record(&json!({
         "tool": "codex",
+        "gerrit_leak": gerrit_leak(),
         "pid": pid,
         "cwd": std::env::current_dir().unwrap_or_default(),
         "args": args,
@@ -485,4 +489,9 @@ fn record(entry: &Value) {
     if let Ok(mut file) = file {
         let _ = file.write_all(format!("{entry}\n").as_bytes());
     }
+}
+
+fn gerrit_leak() -> bool {
+    std::env::vars()
+        .any(|(k, v)| k == "GERRIT_HTTP_PASSWORD" || v.contains(crate::gerrit::HTTP_PASSWORD))
 }

@@ -16,7 +16,7 @@ pub(super) fn install(home: &Path) -> Result<PathBuf> {
 /// `gerrit-reply <change> <patch-set> [<comment-id> <path> [<line>] | --new <path> <line>]`,
 /// body on stdin: a reply that resolves the comment's thread, a new unresolved comment on the
 /// line, or else a review message on the patch set. `--new` marks the new comment, which by
-/// argument count alone would read as a reply. The credentials reach curl on its standard input
+/// argument count alone would read as a reply. The turn token reaches curl on its standard input
 /// rather than its command line.
 fn reply_script() -> String {
     format!(
@@ -51,12 +51,10 @@ else
         + (if $line == "" then {{}} else {{line: ($line | tonumber)}} end)
         | {{tag: "{TAG}", comments: {{($path): [.]}}}}')
 fi
-# curl's config syntax: a backslash or double quote in a credential is escaped.
-quote() {{ printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }}
-if ! out=$(printf 'user = "%s:%s"\n' "$(quote "$GERRIT_USERNAME")" "$(quote "$GERRIT_HTTP_PASSWORD")" |
-    curl --silent --show-error --fail-with-body --config - \
+if ! out=$(printf 'Authorization: Bearer %s\n' "$MOTHERSHIP_GERRIT_TOKEN" |
+    curl --silent --show-error --fail-with-body --header @- \
         --header 'Content-Type: application/json' --data-binary "$review" \
-        "$GERRIT_URL/a/changes/$1/revisions/$2/review"); then
+        "$MOTHERSHIP_GERRIT_PROXY/review/$1/$2"); then
     printf 'gerrit-reply: %s\n' "$out" >&2
     exit 1
 fi

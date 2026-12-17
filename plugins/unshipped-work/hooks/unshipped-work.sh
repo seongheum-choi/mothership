@@ -26,13 +26,11 @@ unpushed=$(git -C "$dir" rev-list --count HEAD --not --remotes 2>/dev/null || ec
 
 # Whether Gerrit has commit $1 as a patch set of a change that is not abandoned, asked as the
 # agent's account.
-# Credentials reach curl on stdin, escaped for its config syntax, not on its command line.
-config_quote() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
 gerrit_has() {
     local out
-    out=$(printf 'user = "%s:%s"\n' "$(config_quote "${GERRIT_USERNAME:-}")" \
-        "$(config_quote "${GERRIT_HTTP_PASSWORD:-}")" |
-        curl --silent --fail --max-time 10 --config - "$GERRIT_URL/a/changes/?q=commit:$1+-is:abandoned") ||
+    [[ -n ${MOTHERSHIP_GERRIT_PROXY:-} && -n ${MOTHERSHIP_GERRIT_TOKEN:-} ]] || return 1
+    out=$(printf 'Authorization: Bearer %s\n' "$MOTHERSHIP_GERRIT_TOKEN" |
+        curl --silent --fail --max-time 10 --header @- "$MOTHERSHIP_GERRIT_PROXY/commit/$1") ||
         return 1
     [[ $out == *'"_number"'* ]]
 }

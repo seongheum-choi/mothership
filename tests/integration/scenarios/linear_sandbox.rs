@@ -241,6 +241,7 @@ async fn linear_mode_from_labels_shapes_the_agent(ctx: Ctx) -> Result<()> {
         deny_dir(&state.join("mcp")),
         deny_dir(&state.join("modes")),
         deny_file(&state.join("state.json")),
+        deny_file(&state.join(".env")),
     ];
     let socket = state.join("cli.sock");
     if socket.exists() {

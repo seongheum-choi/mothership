@@ -49,7 +49,7 @@ pub struct MiseInstall {
 
 impl MiseInstall {
     /// `repo`'s, when it sets `mise_install`: installed by `bin` (`MISE_BIN`) under `home`,
-    /// fetching with `git_env`, Gerrit's credentials when it is on.
+    /// fetching with `git_env`, Gerrit proxy settings when it is on.
     pub fn of(
         home: &Path,
         bin: &str,

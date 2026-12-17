@@ -52,6 +52,19 @@ impl GerritMock {
                 "/a/changes/{change}/revisions/{revision}/review",
                 post(review),
             )
+            .route(
+                "/a/changes/",
+                get(|headers: HeaderMap, uri: axum::http::Uri| async move {
+                    if authorized(&headers)
+                        && uri.query()
+                            == Some(&format!("q=commit:{}+-is:abandoned", "a".repeat(40)))
+                    {
+                        gerrit_json(&json!([{"_number":12}]))
+                    } else {
+                        (StatusCode::FORBIDDEN, String::new())
+                    }
+                }),
+            )
             .route("/a/changes/{change}/messages", get(messages))
             .route("/a/changes/{change}/comments", get(comments))
             .with_state(recorded.clone());

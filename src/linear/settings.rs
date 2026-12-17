@@ -1,9 +1,6 @@
 //! What the Linear surface reads of the instance's settings.
 
-use crate::{
-    config::{Config, git_credentials},
-    shared::ReviewBackend,
-};
+use crate::{config::Config, shared::ReviewBackend};
 use std::path::PathBuf;
 
 /// What the Linear surface reads of the instance's settings, and nothing else of them.
@@ -21,7 +18,7 @@ pub struct Settings {
     pub mise_bin: String,
     /// `GERRIT_URL`, when Gerrit is on, for change links.
     pub gerrit_url: Option<String>,
-    /// The environment a worktree's fetch runs with: Gerrit's credentials, when it is on.
+    /// The environment a worktree's fetch runs with: Gerrit proxy settings, when it is on.
     pub git_env: Vec<(String, String)>,
     /// The reply wrappers' directories, which the agent must be able to read.
     pub bin_dirs: Vec<PathBuf>,
@@ -39,7 +36,7 @@ impl Settings {
             worktrees_dir: cfg.worktrees_dir.clone(),
             mise_bin: cfg.agent.mise_bin.clone(),
             gerrit_url: cfg.gerrit.as_ref().map(|g| g.url.clone()),
-            git_env: git_credentials::git_env(cfg.gerrit.as_ref()),
+            git_env: cfg.gerrit_proxy.as_ref().map_or_default(|p| p.git_env()),
             bin_dirs,
         }
     }

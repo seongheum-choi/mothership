@@ -1,6 +1,6 @@
 //! Ordered Claude credentials. Only the selected token goes into a Claude process.
 
-use super::vars::Vars;
+use super::{git_credentials::PASSWORD, vars::Vars};
 use sha2::{Digest, Sha256};
 
 const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -9,13 +9,13 @@ const LIST: &str = "CLAUDE_CODE_OAUTH_TOKENS";
 /// Only Claude may inherit the service's OAuth credentials.
 pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
-    cmd.env_remove(TOKEN).env_remove(LIST);
+    cmd.env_remove(TOKEN).env_remove(LIST).env_remove(PASSWORD);
     cmd
 }
 
 /// For git invocations that rebuild the environment after clearing it.
 pub fn host_env() -> impl Iterator<Item = (String, String)> {
-    std::env::vars().filter(|(key, _)| key != TOKEN && key != LIST)
+    std::env::vars().filter(|(key, _)| key != TOKEN && key != LIST && key != PASSWORD)
 }
 
 pub struct Accounts {
@@ -68,9 +68,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_commands_remove_both_inherited_credentials() {
+    fn host_commands_remove_inherited_credentials() {
         let cmd = host_command("mise");
-        for name in [TOKEN, LIST] {
+        for name in [TOKEN, LIST, PASSWORD] {
             assert!(cmd.get_envs().any(|(k, v)| k == name && v.is_none()));
         }
     }

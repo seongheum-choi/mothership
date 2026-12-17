@@ -195,6 +195,15 @@ pub fn confinement(
     egress.confine(sandbox, settings, argv)
 }
 
+/// A restricted bubblewrap run reaches the Gerrit proxy through its own loopback.
+pub fn gerrit_socket(cfg: &Config) -> Option<PathBuf> {
+    cfg.agent
+        .host_sandbox
+        .as_deref()
+        .filter(|s| is_bwrap(s))
+        .map(|_| run_root(&cfg.home).join("gerrit.sock"))
+}
+
 /// Whether `HOST_SANDBOX` is bubblewrap, by its file name; Seatbelt's `sandbox-exec` otherwise.
 fn is_bwrap(sandbox: &str) -> bool {
     Path::new(sandbox).file_name() == Some("bwrap".as_ref())
