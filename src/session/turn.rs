@@ -3,7 +3,10 @@
 
 use super::{Msg, Outcome, Registry, Surface, Turn, Update, process::Ended, relay::ProgressTail};
 use crate::{
-    agent::{Launch, limit},
+    agent::{
+        Launch,
+        limit::{self, Next},
+    },
     host,
     instance::Instance,
     shared::Runner,
@@ -125,22 +128,19 @@ impl<S: Surface> Turn<'_, S> {
             return;
         }
         let limits = self.instance.claude_limits();
-        let text = if let Some(at) = limits.until()
-            && !launch.pinned
-            && self.instance.codex_installed()
-        {
-            self.move_to_codex(launch);
-            limit::still_limited(at)
-        } else {
-            let index = limits.available(&[]).unwrap_or(0);
-            self.instance.use_account(launch, index);
-            if index == 0 {
-                return;
+        let text = match limits.select(&[], launch.pinned, self.instance.codex_installed()) {
+            Next::Claude(index) => {
+                self.instance.use_account(launch, index);
+                if index == 0 {
+                    return;
+                }
+                limit::running_on_account(index)
             }
-            format!(
-                "Claude usage limit → running on Claude account #{}",
-                index + 1
-            )
+            Next::Codex => {
+                self.move_to_codex(launch);
+                limits.still_limited()
+            }
+            Next::Pinned | Next::Failed => unreachable!("only retries can fail account selection"),
         };
         launch.note = Some(match launch.note.take() {
             Some(note) => format!("{text}\n\n{note}"),
@@ -175,20 +175,18 @@ impl<S: Surface> Turn<'_, S> {
         {
             tried.push(launch.account);
             let limits = instance.claude_limits();
-            let text = if let Some(index) = limits.available(&tried) {
-                instance.use_account(&mut launch, index);
-                launch.resume = instance.session(key).and_then(|r| r.resume(Runner::Claude));
-                format!(
-                    "Claude usage limit reached → switching to Claude account #{}",
-                    index + 1
-                )
-            } else if launch.pinned {
-                anyhow::bail!("{error}\n\n{}", limit::PINNED);
-            } else if instance.codex_installed() {
-                self.move_to_codex(&mut launch);
-                limit::switched(limits.until())
-            } else {
-                anyhow::bail!("{error}");
+            let text = match limits.select(&tried, launch.pinned, instance.codex_installed()) {
+                Next::Claude(index) => {
+                    instance.use_account(&mut launch, index);
+                    launch.resume = instance.session(key).and_then(|r| r.resume(Runner::Claude));
+                    limit::switching_account(index)
+                }
+                Next::Codex => {
+                    self.move_to_codex(&mut launch);
+                    limit::switched(limits.until())
+                }
+                Next::Pinned => anyhow::bail!("{error}\n\n{}", limit::PINNED),
+                Next::Failed => anyhow::bail!("{error}"),
             };
             tracing::warn!("[{key}] {text}");
             surface.update(key, Update::thought(text)).await;

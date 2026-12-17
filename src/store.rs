@@ -49,6 +49,7 @@ impl Store {
         if let Some(at) = state.claude_resets_at.take() {
             state.claude_limits.insert(accounts[0].clone(), at);
         }
+        state.claude_limits.retain(|id, _| accounts.contains(id));
         state.sessions.values_mut().for_each(upgrade);
         Ok(Self {
             path,
@@ -298,6 +299,7 @@ mod tests {
             "linear": {"access_token": "lin", "refresh_token": "r"},
             "sessions": {"s1": {"issue_id": "i1", "held": "later", "claude_session_id": "c1"}},
             "claude_resets_at": 200,
+            "claude_limits": {"retired": 300},
             "github_user": {"access_token": "gh", "expires_at": null},
             "mise_installed": {"app": "h1"},
         });
@@ -319,7 +321,10 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["linear"], old["linear"]);
         assert!(saved.get("claude_resets_at").is_none());
-        assert_eq!(saved["claude_limits"]["first"], 200);
+        assert_eq!(
+            saved["claude_limits"],
+            serde_json::json!({"first": 200, "second": 150})
+        );
         assert_eq!(saved["mise_installed"], old["mise_installed"]);
         assert_eq!(saved["sessions"]["s1"]["agent_sessions"]["claude"], "c1");
         assert!(saved["sessions"]["s1"]["held"].is_null());

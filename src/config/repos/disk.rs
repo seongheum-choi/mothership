@@ -18,7 +18,7 @@ pub(super) fn check_on_disk(repo: &Repo) -> Result<PathBuf> {
     let resolved = std::fs::canonicalize(&repo.path)
         .with_context(|| format!("repo {name:?} path {}", repo.path.display()))?;
     if repo.git {
-        let mut git = std::process::Command::new("git");
+        let mut git = crate::config::accounts::host_command("git");
         // git's message goes into the error; keep it in English whatever the host locale.
         git.env("LC_ALL", "C");
         // A pre-commit hook exports these; they would answer for another repository.
@@ -65,7 +65,7 @@ pub(super) fn check_on_disk(repo: &Repo) -> Result<PathBuf> {
 }
 
 pub fn origin_url(path: &Path) -> Result<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::config::accounts::host_command("git")
         .arg("-C")
         .arg(path)
         .args(["remote", "get-url", "origin"])

@@ -16,8 +16,12 @@ impl<S: Surface> Turn<'_, S> {
             Some(label).filter(|l| !l.is_empty())
         });
         let models = &launch.models;
+        let account = match launch.runner {
+            crate::shared::Runner::Claude => format!(", account #{}", launch.account + 1),
+            crate::shared::Runner::Codex => String::new(),
+        };
         tracing::info!(
-            "[{}] turn{}: {} {}{} in {}, {}",
+            "[{}] turn{}: {} {}{} in {}, {}{account}",
             self.key,
             label.map_or_default(|l| format!(" on {l}")),
             launch.runner,

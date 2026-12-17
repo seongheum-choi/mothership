@@ -3,7 +3,7 @@
 //! while running (`reload.rs`); the repositories (`repos/`) and working modes (`modes/`) under
 //! `<home>`, and the sandbox rules and ingress tunnel made from the settings.
 
-mod accounts;
+pub mod accounts;
 pub mod git_credentials;
 mod model;
 pub mod modes;

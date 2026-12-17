@@ -165,7 +165,7 @@ impl Drop for Lease {
 /// Runs operator-set `command` with `/bin/sh -c` in mothership's environment, its output in
 /// mothership's log, killed after `limit`.
 async fn run(command: &str, limit: Duration) -> Result<(), String> {
-    let mut child = Command::new("/bin/sh")
+    let mut child = Command::from(crate::config::accounts::host_command("/bin/sh"))
         .args(["-c", command])
         .stdin(Stdio::null())
         .kill_on_drop(true)
