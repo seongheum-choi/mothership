@@ -7,7 +7,7 @@ use super::{
     log::Answers,
     relay::{ProgressTail, Relay},
 };
-use crate::agent::{Agent, Event, Launch, limit};
+use crate::agent::{Agent, Event, Launch};
 use crate::shared::Runner;
 use anyhow::{Result, bail};
 use std::time::Duration;
@@ -21,9 +21,8 @@ const START_HELP: &str =
 pub(super) enum Ended {
     /// It answered or was stopped, and the surface was told.
     Done,
-    /// Claude Code ended the turn on the account's usage limit and the turn can move to Codex,
-    /// so nothing was reported: its prompts are still unanswered.
-    Limited { resets_at: Option<u64> },
+    /// The turn may retry. Keep the original error in case no fallback is available.
+    Limited(String),
 }
 
 impl<S: Surface> Turn<'_, S> {
@@ -32,7 +31,7 @@ impl<S: Surface> Turn<'_, S> {
     /// arrive after its input closed go to `queued`.
     pub(super) async fn drive(
         &self,
-        launch: Launch,
+        launch: &Launch,
         prompt: &mut String,
         tickets: &mut Vec<S::Ticket>,
         rx: &mut mpsc::UnboundedReceiver<Msg<S::Ticket>>,
@@ -41,13 +40,11 @@ impl<S: Surface> Turn<'_, S> {
     ) -> Result<Ended> {
         let (instance, surface, key) = (self.instance, &self.surface, self.key);
         let runner = launch.runner;
-        let pinned = launch.pinned;
-        let can_switch = runner == Runner::Claude && !pinned && instance.codex_installed();
         let codex = match runner {
-            Runner::Codex => Some(instance.codex_runner(key, &launch)?),
+            Runner::Codex => Some(instance.codex_runner(key, launch)?),
             Runner::Claude => None,
         };
-        let mut agent = Agent::spawn(&instance.claude_bin(), &launch, codex)?;
+        let mut agent = Agent::spawn(&instance.claude_bin(), launch, codex)?;
         agent.send(prompt).await?;
         let mut relay = Relay::default();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -61,8 +58,8 @@ impl<S: Surface> Turn<'_, S> {
         // The background tasks the agent last said it runs.
         let mut live = 0;
         let mut answers = Answers::default();
-        let mut limited = None;
-        let mut switching = false;
+        let mut limited = false;
+        let mut refusal = None;
         loop {
             tokio::select! {
                 events = agent.next() => {
@@ -76,13 +73,13 @@ impl<S: Surface> Turn<'_, S> {
                             }
                             Event::Limited { resets_at } => {
                                 if let Some(at) = resets_at {
-                                    instance.note_claude_limit(at);
+                                    instance.note_claude_limit(launch.account, at);
                                 }
-                                limited = Some(resets_at);
+                                limited = true;
                             }
-                            Event::Result { is_error: true, .. } if can_switch && limited.is_some() => {
+                            Event::Result { is_error: true, text } if limited => {
                                 agent.close_input();
-                                switching = true;
+                                refusal = Some(text);
                             }
                             Event::Background { live: now } => {
                                 live = now;
@@ -93,7 +90,7 @@ impl<S: Surface> Turn<'_, S> {
                                     surface.update(key, update).await;
                                 }
                                 self.answered(&mut agent, &mut background, live).await;
-                                let outcome = outcome(text, is_error, pinned && limited.is_some());
+                                let outcome = if is_error { Outcome::Failed(text) } else { Outcome::Reply(text) };
                                 self.answer(&mut answers, std::mem::take(tickets), outcome).await;
                             }
                             Event::Usage(usage) => tracing::info!("[{key}] {runner} usage: {usage}"),
@@ -125,8 +122,8 @@ impl<S: Surface> Turn<'_, S> {
         self.relay_progress(progress).await;
         self.left(&mut background).await;
         let status = agent.wait().await?;
-        if let (true, Some(resets_at)) = (switching, limited) {
-            return Ok(Ended::Limited { resets_at });
+        if let Some(text) = refusal {
+            return Ok(Ended::Limited(text));
         }
         if !tickets.is_empty() {
             bail!("{runner} exited ({status}) without answering");
@@ -170,15 +167,6 @@ impl<S: Surface> Turn<'_, S> {
             }
         }
         Ok(false)
-    }
-}
-
-/// A failure on the usage limit of a session pinned to Claude says why it did not move to Codex.
-fn outcome(text: String, is_error: bool, pinned_at_limit: bool) -> Outcome {
-    match (is_error, pinned_at_limit) {
-        (true, true) => Outcome::Failed(format!("{text}\n\n{}", limit::PINNED)),
-        (true, false) => Outcome::Failed(text),
-        (false, _) => Outcome::Reply(text),
     }
 }
 

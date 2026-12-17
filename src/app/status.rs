@@ -2,7 +2,7 @@
 //! model defaults in effect and the CLIs it cannot find, for callers on this machine only.
 
 use super::App;
-use crate::session::Activity;
+use crate::{session::Activity, shared::Runner};
 use axum::{
     Json,
     http::{HeaderMap, StatusCode},
@@ -33,6 +33,10 @@ impl App {
         // One look at `.env` and `repos.json` for the whole response; the reads below follow it.
         self.instance.refresh();
         let models = self.instance.models();
+        let limits = self.instance.claude_limits();
+        let until = limits
+            .until()
+            .filter(|_| models.runner == Runner::Claude && self.instance.codex_installed());
         Ok(Json(json!({
             "status": if self.busy() { "busy" } else { "idle" },
             // Also tells `contrib/deploy.sh` that this binary handles SIGUSR1 rather than dying of it.
@@ -40,8 +44,9 @@ impl App {
             "sessions": self.sessions(),
             // Set by `contrib/deploy.sh`, so a deploy can tell the new binary answers.
             "commit": option_env!("MOTHERSHIP_COMMIT"),
-            "runner": self.instance.runner(),
-            "claude_limited_until": self.instance.claude_limited_until(),
+            "runner": if until.is_some() { Runner::Codex } else { models.runner },
+            "claude_limited_until": until,
+            "claude_accounts": limits.status(),
             // Read by `contrib/swap-binary.sh`, which warns after a deploy while this is not empty.
             "missing_bins": self.instance.missing_bins().into_iter().map(|(key, _)| key).collect::<Vec<_>>(),
             "model": models.model,

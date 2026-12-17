@@ -1,0 +1,77 @@
+//! Ordered Claude credentials. Only the selected token goes into a Claude process.
+
+use super::vars::Vars;
+use sha2::{Digest, Sha256};
+
+const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+const LIST: &str = "CLAUDE_CODE_OAUTH_TOKENS";
+
+pub struct Accounts {
+    tokens: Vec<String>,
+}
+
+impl Accounts {
+    pub(super) fn load(vars: &Vars, keys: &mut Vec<String>) -> Self {
+        let mut tokens = vars.list(LIST);
+        // The original token reaches Claude by inheritance or through AGENT_ENV.
+        if tokens.is_empty() {
+            let token = if keys.iter().any(|k| k == TOKEN) {
+                vars.resolve_keys(&[TOKEN.into()]).pop().map(|(_, v)| v)
+            } else {
+                std::env::var(TOKEN).ok()
+            };
+            tokens.extend(token);
+        }
+        keys.retain(|k| k != TOKEN && k != LIST);
+        Self { tokens }
+    }
+
+    pub fn limit_keys(&self) -> Vec<String> {
+        // A reorder must not transfer a limit to another token. With no token Claude
+        // uses its own login, which still has a single usage limit.
+        if self.tokens.is_empty() {
+            vec!["default".into()]
+        } else {
+            self.tokens
+                .iter()
+                .map(|t| {
+                    let digest = Sha256::digest(t);
+                    let head = digest[..16].try_into().expect("SHA-256 is 32 bytes");
+                    format!("{:032x}", u128::from_be_bytes(head))
+                })
+                .collect()
+        }
+    }
+
+    pub fn apply(&self, index: usize, env: &mut Vec<(String, String)>) {
+        env.retain(|(k, _)| k != TOKEN);
+        if let Some(token) = self.tokens.get(index) {
+            env.push((TOKEN.into(), token.clone()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_follow_tokens_and_only_one_token_is_forwarded() {
+        let a = Accounts {
+            tokens: vec!["one".into(), "two".into()],
+        };
+        let b = Accounts {
+            tokens: vec!["two".into()],
+        };
+        assert_eq!(a.limit_keys()[1], b.limit_keys()[0]);
+        assert_ne!(a.limit_keys()[0], a.limit_keys()[1]);
+        let mut env = vec![];
+        a.apply(0, &mut env);
+        a.apply(1, &mut env);
+        assert_eq!(env, [(TOKEN.into(), "two".into())]);
+        let login = Accounts { tokens: vec![] };
+        login.apply(0, &mut env);
+        assert_eq!(env.len(), 0);
+        assert_eq!(login.limit_keys(), ["default"]);
+    }
+}
