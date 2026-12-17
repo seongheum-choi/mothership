@@ -17,10 +17,10 @@ const USAGE: &str = "\
 Usage:
   mothership                                     run the service
   mothership session status <issue>              each agent session of the issue: its Linear
-                                                 status, its turn, its last report
-  mothership session reply [--dry-run] <issue>   reply, read from stdin, in the thread of the
-                                                 issue's newest session; its next turn starts.
-                                                 --dry-run only names the session and comment
+                                                 status, turn, reply target and last report
+  mothership session reply [--dry-run] <issue>   send stdin to the newest session of this
+                                                 instance on the issue. --dry-run shows
+                                                 where the reply would go
   mothership --help
 ";
 

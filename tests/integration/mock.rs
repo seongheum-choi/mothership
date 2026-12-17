@@ -26,6 +26,7 @@ pub const FRESH_TOKEN: &str = "fresh";
 pub struct Recorded {
     /// Issues by id, as `issue(id:)` queries return them, by id or identifier.
     pub issues: HashMap<String, Value>,
+    pub reject_activities: bool,
     /// `agentActivityCreate` inputs.
     pub activities: Vec<Value>,
     /// `agentSessionUpdate` variables.
@@ -136,7 +137,7 @@ async fn graphql(
         json!({"viewer": {"organization": {"id": ORG, "urlKey": ORG_URL_KEY, "name": "Acme"}}})
     } else if query.contains("agentActivityCreate") {
         recorded.activities.push(variables["input"].clone());
-        json!({"agentActivityCreate": {"success": true}})
+        json!({"agentActivityCreate": {"success": !recorded.reject_activities}})
     } else if query.contains("agentSessionCreateOnIssue") {
         recorded.opened_sessions.push(variables["input"].clone());
         let id = format!("opened-{}", recorded.opened_sessions.len());

@@ -425,7 +425,11 @@ curl -s localhost:3456/status   # restart only when this reports {"status":"idle
 
 ### Following a Linear session from the command line
 
-`mothership session status <issue>` lists each agent session of the issue, newest first: its Linear status, what mothership runs for it (a turn and for how long, a wait for background tasks, a prompt held for a restart or blocked until its repository or mode is settled, or nothing), and its last report (the newest `response`, `error` or `elicitation` among all its activities, read page by page). `mothership session reply <issue> < reply.md` posts the reply under the root comment of the issue's newest session of this instance, never as a top-level comment, which would open a second session, and runs it as that session's next turn, as a reply in the thread would. `--dry-run` names the session and comment and sends nothing. The reply is posted with the app's token, so Linear shows it as written by the agent, not by you. An empty reply, an issue with no session of this instance, and a session without a root comment are refused with a non-zero exit before anything is written.
+`mothership session status <issue>` lists agent sessions newest first. Each entry shows its Linear status, what mothership is running or holding, where `reply` would go, and the latest `response`, `error` or `elicitation` across all activity pages.
+
+`mothership session reply <issue> < reply.md` sends the text to the newest session this instance knows on the issue. With `--dry-run` it shows the target and sends nothing. An empty reply or an issue with no session of this instance gives a non-zero exit.
+
+When the session has a thread, mothership posts the reply under its root comment. For a session without a thread, such as a delegation, it records the text as a `thought` activity labeled `CLI reply` in that session. Both appear under the agent’s identity in Linear. After Linear accepts the comment or activity, mothership submits the original text to the same session. It never posts a top-level comment or opens a second session.
 
 Both ask the instance running in `MOTHERSHIP_HOME` through its socket `<home>/cli.sock` (mode 0600), never over HTTP, so the tunnel cannot reach them. Arguments are read before anything else, so `mothership --help` and the `session` commands leave a running instance alone, and unknown arguments print the usage and exit 2.
 
