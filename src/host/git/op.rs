@@ -4,14 +4,15 @@ use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase")]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Op {
     Rebase {
         base: Option<String>,
         #[serde(default)]
         update_refs: bool,
     },
-    Reset,
+    // A unit variant would silently accept extra fields even with deny_unknown_fields.
+    Reset {},
     Switch {
         branch: String,
     },
@@ -21,13 +22,17 @@ impl Op {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Rebase { .. } => "rebase",
-            Self::Reset => "reset",
+            Self::Reset {} => "reset",
             Self::Switch { .. } => "switch",
         }
     }
 }
 
-pub fn parse(value: &Value) -> Result<Op, String> {
+pub fn parse(mut value: Value) -> Result<Op, String> {
+    value
+        .as_object_mut()
+        .ok_or("expected a git request")?
+        .remove("kind");
     let op = Op::deserialize(value).map_err(|e| e.to_string())?;
     match &op {
         Op::Switch { branch }
@@ -65,23 +70,23 @@ mod tests {
 
     #[test]
     fn parses_branch_operations() {
-        assert_eq!(parse(&json!({"op":"reset"})), Ok(Op::Reset));
+        assert_eq!(parse(json!({"kind":"git","op":"reset"})), Ok(Op::Reset {}));
         assert_eq!(
-            parse(&json!({"op":"rebase"})),
+            parse(json!({"op":"rebase"})),
             Ok(Op::Rebase {
                 base: None,
                 update_refs: false
             })
         );
         assert_eq!(
-            parse(&json!({"op":"rebase","base":"alice/a","update_refs":true})),
+            parse(json!({"op":"rebase","base":"alice/a","update_refs":true})),
             Ok(Op::Rebase {
                 base: Some("alice/a".into()),
                 update_refs: true
             })
         );
         assert_eq!(
-            parse(&json!({"op":"switch","branch":"lower"})),
+            parse(json!({"op":"switch","branch":"lower"})),
             Ok(Op::Switch {
                 branch: "lower".into()
             })
@@ -89,12 +94,16 @@ mod tests {
         for bad in [
             json!({}),
             json!({"op":"push"}),
+            json!({"op":"reset","branch":"lower"}),
+            json!({"op":"switch","base":"main","branch":"lower"}),
+            json!({"op":"rebase","branch":"lower"}),
+            json!({"op":"rebase","updateRefs":true}),
             json!({"op":"switch"}),
             json!({"op":"switch","branch":"--detach"}),
             json!({"op":"rebase","base":"a:b"}),
             json!({"op":"rebase","update_refs":"true"}),
         ] {
-            assert!(parse(&bad).is_err(), "{bad}");
+            assert!(parse(bad.clone()).is_err(), "{bad}");
         }
     }
 }

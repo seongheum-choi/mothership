@@ -99,6 +99,7 @@ pub(super) fn branch_name(b: &str) -> bool {
         && b.len() <= 200
         && !b.starts_with(['-', '.', '/'])
         && !b.ends_with(['.', '/'])
+        && !b.starts_with("refs/")
         && b != "HEAD"
         && !b.split('/').any(|part| part.as_bytes().ends_with(b".lock"))
         && !b.contains("..")
@@ -117,8 +118,26 @@ mod tests {
             assert!(branch_name(good), "{good}");
         }
         for bad in [
-            "", "-x", ".x", "/x", "x/", "x.", "a..b", "a//b", "a/.b", "a:b", "+a", "a b", "a*",
-            "a^", "a~1", "a@{0}", "HEAD", "x.lock/y",
+            "",
+            "-x",
+            ".x",
+            "/x",
+            "x/",
+            "x.",
+            "a..b",
+            "a//b",
+            "a/.b",
+            "a:b",
+            "+a",
+            "a b",
+            "a*",
+            "a^",
+            "a~1",
+            "a@{0}",
+            "HEAD",
+            "x.lock/y",
+            "refs/heads/main",
+            "refs/tags/v1",
         ] {
             assert!(!branch_name(bad), "{bad}");
         }

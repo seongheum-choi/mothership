@@ -103,6 +103,22 @@ pub(super) fn local(
     args
 }
 
+/// Git writes its update report to stderr, one tab-indented ref per line. Keep byte
+/// offsets so even non-UTF-8 output elsewhere in the log stays intact.
+pub(super) fn updated_refs(stderr: &[u8]) -> Option<std::ops::Range<usize>> {
+    let mut lines = stderr.split_inclusive(|b| *b == b'\n');
+    let mut start = 0;
+    while let Some(line) = lines.next() {
+        if line.starts_with(b"Updated the following refs") {
+            let refs = lines.take_while(|l| l.starts_with(b"\trefs/"));
+            let len: usize = refs.map(<[u8]>::len).sum();
+            return (len > 0).then_some(start..start + line.len() + len);
+        }
+        start += line.len();
+    }
+    None
+}
+
 /// `argv` from [`crate::host::confinement`] with the workspace's `.claude` writable as well, but for
 /// [`KEEP`]; on macOS, with no process started either.
 pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
@@ -142,6 +158,17 @@ pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn finds_the_entire_update_report_before_truncation() {
+        let header = "Updated the following refs with --update-refs:\n";
+        let report = format!("{header}{}", "\trefs/heads/topic\n".repeat(25));
+        let stderr = format!("progress\n{report}warning\n");
+        let range = updated_refs(stderr.as_bytes()).unwrap();
+        assert_eq!(&stderr[range], report);
+        assert_eq!(updated_refs(header.as_bytes()), None);
+        assert_eq!(updated_refs(b"no updates\n"), None);
+    }
 
     #[test]
     fn opens_claude_for_this_run_only() {

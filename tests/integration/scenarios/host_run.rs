@@ -181,6 +181,15 @@ async fn check_git_runs(h: &Harness, rebase: &Value) -> Result<()> {
     Ok(())
 }
 
+fn check_updated_refs(answer: &Value) -> Result<()> {
+    let result = answer["result"].as_str().context("a git result")?;
+    let report =
+        "Updated the following refs with --update-refs:\n\trefs/heads/lower\n\trefs/heads/side\n";
+    ensure!(result.starts_with(report), "{answer}");
+    ensure!(result.matches(report).count() == 1, "{answer}");
+    Ok(())
+}
+
 /// A `git` rebase brings in the `.claude/` the default branch changed, which neither the agent's
 /// sandbox nor any other run may write, and the system prompt says how to ask for one.
 async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
@@ -266,9 +275,10 @@ async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
     ensure!(answer["result"].is_string(), "{answer}");
     ensure!(git(&worktree, &["log", "-1", "--format=%s"])? == "amended");
     git(&worktree, &["switch", "upper"])?;
+    git(&worktree, &["branch", "side", "lower"])?;
     commit_settings(&upstream, "v4")?;
     let answer = request(8, json!({"kind":"git","op":"rebase","update_refs":true})).await?;
-    ensure!(answer["result"].is_string(), "{answer}");
+    check_updated_refs(&answer)?;
     ensure!(git(&worktree, &["log", "--format=%s"])? == "upper\namended\nv4\nv3\nv2\nv1");
     ensure!(git(&worktree, &["rev-parse", "lower"])? == git(&worktree, &["rev-parse", "HEAD^"])?);
     // A safe pushed branch cannot authorize a local branch with different settings.

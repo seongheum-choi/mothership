@@ -59,20 +59,30 @@ impl Host {
         let profile = self.profile(&self.settings, dir, None)?;
         let first = (self.confined(profile, dir, "/bin/sh", &args, None)).await?;
         let mut output = first.stdout;
-        let status = if first.status.success() {
+        let (status, updated) = if first.status.success() {
             self.local(op, plan, &mut output).await?
         } else {
-            first.status
+            (first.status, None)
         };
-        let tail = super::process::tail(&output, 20);
-        let tail = match super::files::write_new(log, &output) {
-            Ok(()) => format!("{tail}\n\nWhole output: {}", log.display()),
-            Err(e) => format!("{tail}\n\nWhole output not kept: {e}"),
+        let log_note = match super::files::write_new(log, &output) {
+            Ok(()) => format!("Whole output: {}", log.display()),
+            Err(e) => format!("Whole output not kept: {e}"),
         };
+        // Move the entire report ahead of the line limit, leaving the log in Git's order.
+        let report = updated.map_or_else(String::new, |range| {
+            let report = String::from_utf8_lossy(&output[range.clone()]).into_owned();
+            output.drain(range);
+            format!("{report}\n")
+        });
+        let tail = process::tail(&output, 20);
+        let tail = format!("{tail}\n\n{log_note}");
         if status.success() {
-            Ok(Value::String(tail))
+            Ok(Value::String(format!("{report}{tail}")))
         } else {
-            Err(format!("`git {}` exited ({status}):\n{tail}", op.name()))
+            Err(format!(
+                "{report}`git {}` exited ({status}):\n{tail}",
+                op.name()
+            ))
         }
     }
 
@@ -89,7 +99,7 @@ impl Host {
         let (base_id, base_files) = up.claude(&base).await?;
         let branch = match op {
             Op::Rebase { base, .. } => base.as_ref().unwrap_or(&repo.base).clone(),
-            Op::Reset => clone::current_branch(&self.cwd)?,
+            Op::Reset {} => clone::current_branch(&self.cwd)?,
             Op::Switch { branch } => branch.clone(),
         };
         let (target, files, same) = if branch == repo.base {
@@ -131,7 +141,12 @@ impl Host {
     }
 
     /// The second run, the only one that may write `.claude`; its output goes on `output`.
-    async fn local(&self, op: &Op, plan: Plan, output: &mut Vec<u8>) -> Result<ExitStatus, String> {
+    async fn local(
+        &self,
+        op: &Op,
+        plan: Plan,
+        output: &mut Vec<u8>,
+    ) -> Result<(ExitStatus, Option<std::ops::Range<usize>>), String> {
         let git = clone::real_git(&self.env).await?;
         let committer = clone::committer(&self.env, &plan.clone_git).await;
         let claude = self.cwd.join(".claude");
@@ -146,7 +161,7 @@ impl Host {
             } => &["rebase", "--update-refs", target],
             Op::Rebase { .. } => &["rebase", target],
             Op::Switch { branch } => &["switch", "--no-guess", "--", branch],
-            Op::Reset => &["reset", "--hard", target],
+            Op::Reset {} => &["reset", "--hard", target],
         };
         let tmp = dir.0.join("tmp");
         let args = run::local(&git, &plan.clone_git, &self.cwd, &tmp, &committer, op_args);
@@ -165,6 +180,14 @@ impl Host {
         let differences = settled.inspect_err(|_| self.git.broken.notify_one())?;
         let out = out?;
         output.extend(out.stdout);
+        let updated = match op {
+            Op::Rebase {
+                update_refs: true, ..
+            } => run::updated_refs(&out.stderr)
+                .map(|range| output.len() + range.start..output.len() + range.end),
+            _ => None,
+        };
+        output.extend(out.stderr);
         if !differences.is_empty() {
             return Err(format!(
                 "`.claude/` was neither as before nor as `origin/{}` has it, so mothership rebuilt \
@@ -174,6 +197,6 @@ impl Host {
                 super::process::tail(output, 20)
             ));
         }
-        Ok(out.status)
+        Ok((out.status, updated))
     }
 }
