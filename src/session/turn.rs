@@ -69,7 +69,7 @@ impl<S: Surface> Registry<S> {
 }
 
 impl<S: Surface> Turn<'_, S> {
-    /// Runs one agent process; `tickets` and `queued` work as in [`Self::drive`].
+    /// Runs one turn; `tickets` and `queued` work as in [`Self::drive`].
     async fn run(
         &self,
         prompt: &str,
@@ -95,6 +95,7 @@ impl<S: Surface> Turn<'_, S> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
         self.activities.note(key, |a| a.workspace = workspace);
+        self.select_account(&mut launch);
         self.log_start(&launch);
         if let Some(text) = launch.note.take() {
             surface.update(key, Update::thought(text)).await;
@@ -118,11 +119,47 @@ impl<S: Surface> Turn<'_, S> {
         place.launch(self.instance, self.key)
     }
 
-    /// Runs `launch`, and once more on Codex with every prompt it was given when Claude Code
-    /// ended it on its usage limit.
+    /// Check after taking the workspace lock. Another turn may have hit a limit while we waited.
+    fn select_account(&self, launch: &mut Launch) {
+        if launch.runner != Runner::Claude {
+            return;
+        }
+        let limits = self.instance.claude_limits();
+        let text = if let Some(at) = limits.until()
+            && !launch.pinned
+            && self.instance.codex_installed()
+        {
+            self.move_to_codex(launch);
+            limit::still_limited(at)
+        } else {
+            let index = limits.available(&[]).unwrap_or(0);
+            self.instance.use_account(launch, index);
+            if index == 0 {
+                return;
+            }
+            format!(
+                "Claude usage limit → running on Claude account #{}",
+                index + 1
+            )
+        };
+        launch.note = Some(match launch.note.take() {
+            Some(note) => format!("{text}\n\n{note}"),
+            None => text,
+        });
+    }
+
+    fn move_to_codex(&self, launch: &mut Launch) {
+        launch.runner = Runner::Codex;
+        launch.resume = self
+            .instance
+            .session(self.key)
+            .and_then(|r| r.resume(Runner::Codex));
+    }
+
+    /// Retry every prompt the turn took, including those added while an agent worked.
     async fn drive_all(
         &self,
-        launch: Launch,
+        mut launch: Launch,
         prompt: &str,
         tickets: &mut Vec<S::Ticket>,
         rx: &mut mpsc::UnboundedReceiver<Msg<S::Ticket>>,
@@ -130,19 +167,31 @@ impl<S: Surface> Turn<'_, S> {
         progress: &mut ProgressTail,
     ) -> Result<()> {
         let (instance, surface, key) = (self.instance, &self.surface, self.key);
-        let retry = (launch.runner == Runner::Claude).then(|| launch.clone());
+        let mut tried = Vec::new();
         let mut prompt = prompt.to_string();
-        let ended = self
-            .drive(launch, &mut prompt, tickets, rx, queued, progress)
-            .await?;
-        if let (Ended::Limited { resets_at }, Some(mut launch)) = (ended, retry) {
-            let text = limit::switched(resets_at);
+        while let Ended::Limited(error) = self
+            .drive(&launch, &mut prompt, tickets, rx, queued, progress)
+            .await?
+        {
+            tried.push(launch.account);
+            let limits = instance.claude_limits();
+            let text = if let Some(index) = limits.available(&tried) {
+                instance.use_account(&mut launch, index);
+                launch.resume = instance.session(key).and_then(|r| r.resume(Runner::Claude));
+                format!(
+                    "Claude usage limit reached → switching to Claude account #{}",
+                    index + 1
+                )
+            } else if launch.pinned {
+                anyhow::bail!("{error}\n\n{}", limit::PINNED);
+            } else if instance.codex_installed() {
+                self.move_to_codex(&mut launch);
+                limit::switched(limits.until())
+            } else {
+                anyhow::bail!("{error}");
+            };
             tracing::warn!("[{key}] {text}");
             surface.update(key, Update::thought(text)).await;
-            launch.runner = Runner::Codex;
-            launch.resume = (instance.session(key)).and_then(|r| r.resume(Runner::Codex));
-            self.drive(launch, &mut prompt, tickets, rx, queued, progress)
-                .await?;
         }
         Ok(())
     }

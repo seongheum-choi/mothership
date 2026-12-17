@@ -14,7 +14,7 @@ pub use tmp::TmpRoot;
 use crate::{
     agent::limit,
     config::{Config, Live, ModelDefaults, repos::Repo},
-    shared::{Runner, SessionRec},
+    shared::SessionRec,
     store::Store,
 };
 use std::{
@@ -120,27 +120,13 @@ impl Instance {
         }
     }
 
-    /// The runner of a turn no narrower scope decides: the instance's as the last [`Self::refresh`]
-    /// read `.env`, or Codex while Claude Code's usage limit lasts.
-    pub fn runner(&self) -> Runner {
-        if self.claude_limited_until().is_some() {
-            Runner::Codex
-        } else {
-            self.models().runner
-        }
+    pub fn claude_limits(&self) -> limit::Limits {
+        limit::Limits(self.store.claude_limits(crate::store::now_secs()))
     }
 
-    /// When Claude Code's usage limit resets, while it moves this instance's turns to Codex.
-    pub fn claude_limited_until(&self) -> Option<u64> {
-        self.claude_limit(self.models().runner)
-    }
-
-    /// When Claude Code's usage limit resets, while it moves a turn that `decided` would run
-    /// to Codex.
-    pub fn claude_limit(&self, decided: Runner) -> Option<u64> {
-        let resets_at = self.store.claude_resets_at()?;
-        let applies = limit::applies(decided, resets_at, crate::store::now_secs());
-        (applies && self.codex_installed()).then_some(resets_at)
+    pub fn use_account(&self, launch: &mut crate::agent::Launch, index: usize) {
+        launch.account = index;
+        self.cfg.accounts.apply(index, &mut launch.env);
     }
 
     /// Session `key`'s own directory: its progress file and the runs it asks mothership for.
@@ -176,8 +162,8 @@ impl Instance {
     }
 
     /// Records that Claude Code reported its usage limit, resetting at `reported`.
-    pub fn note_claude_limit(&self, reported: u64) {
-        self.store.note_claude_limit(reported);
+    pub fn note_claude_limit(&self, index: usize, reported: u64) {
+        self.store.note_claude_limit(index, reported);
     }
 
     /// The instance's model defaults as of the last [`Self::refresh`]; every entry point that

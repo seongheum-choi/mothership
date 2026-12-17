@@ -45,6 +45,20 @@ pub const HANG: &str = "FAKE_HANG";
 /// after the refusal as the file says.
 pub const CLAUDE_LIMIT: &str = "claude-limit";
 
+fn hang(args: &[String]) -> ! {
+    let pid = std::process::id();
+    let tool = busy_tool();
+    record(&json!({
+        "tool": "claude",
+        "pid": pid,
+        "args": args,
+        "tool_pid": tool.as_ref().map(std::process::Child::id),
+    }));
+    loop {
+        std::thread::park();
+    }
+}
+
 /// `claude -p --input-format stream-json --output-format stream-json`: announces a session,
 /// then answers each prompt with a tool call, a thought and `Done: <prompt>` as the result.
 /// Each prompt is recorded with the full argument list.
@@ -57,16 +71,7 @@ pub fn claude() -> ExitCode {
     let pid = std::process::id();
     let cwd = std::env::current_dir().unwrap_or_default();
     if std::env::var_os(HANG).is_some() {
-        let tool = busy_tool();
-        record(&json!({
-            "tool": "claude",
-            "pid": pid,
-            "args": args,
-            "tool_pid": tool.as_ref().map(std::process::Child::id),
-        }));
-        loop {
-            std::thread::park();
-        }
+        hang(&args);
     }
     // Not locked: a background task writes its follow-up turn from another thread.
     let mut out = std::io::stdout();
@@ -74,6 +79,11 @@ pub fn claude() -> ExitCode {
         &mut out,
         &json!({"type": "system", "subtype": "init", "session_id": format!("fake-{pid}")}),
     );
+    let account = match std::env::var("CLAUDE_CODE_OAUTH_TOKEN").as_deref() {
+        Ok("dummy-primary") => 1,
+        Ok("dummy-backup") => 2,
+        _ => 0,
+    };
     let mut holding = None;
     let mut tool: Option<std::process::Child> = None;
     for line in std::io::stdin().lock().lines() {
@@ -88,6 +98,9 @@ pub fn claude() -> ExitCode {
         record(&json!({
             "tool": "claude",
             "pid": pid,
+            "account": account,
+            "leaked": std::env::vars().any(|(key, value)| key == "CLAUDE_CODE_OAUTH_TOKENS"
+                || (key != "CLAUDE_CODE_OAUTH_TOKEN" && value.contains("dummy-"))),
             // The path mothership ran, to tell copies on `PATH` apart.
             "argv0": std::env::args().next(),
             "cwd": cwd,
@@ -109,7 +122,7 @@ pub fn claude() -> ExitCode {
             let _ = child.kill();
             let _ = child.wait();
         }
-        if let Some(resets_at) = limit() {
+        if let Some(resets_at) = limit(account) {
             refuse(&mut out, resets_at);
             continue;
         }
@@ -324,11 +337,13 @@ pub fn sandbox_exec() -> ExitCode {
 }
 
 /// The `resetsAt` of the usage limit [`CLAUDE_LIMIT`] sets, while that file is there.
-fn limit() -> Option<u64> {
+fn limit(account: usize) -> Option<u64> {
     let log = std::path::PathBuf::from(std::env::var("FAKE_LOG").ok()?);
     let after = std::fs::read_to_string(log.with_file_name(CLAUDE_LIMIT)).ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    Some(now.ok()?.as_secs() + after.trim().parse::<u64>().ok()?)
+    // Two delays can be supplied for the two dummy accounts. An empty delay lets it answer.
+    let delay = after.split(',').nth(account.saturating_sub(1))?;
+    Some(now.ok()?.as_secs() + delay.trim().parse::<u64>().ok()?)
 }
 
 /// The refused request's API error message and the result that ends the turn on it.

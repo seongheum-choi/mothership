@@ -26,9 +26,10 @@ use tokio::{
 #[derive(Clone)]
 pub struct Launch {
     pub runner: Runner,
-    /// A message chose the runner, so a turn on Claude Code that hits its usage limit fails
-    /// rather than moving to Codex.
+    /// A message chose the runner, so exhausting Claude accounts cannot move it to Codex.
     pub pinned: bool,
+    /// Zero-based index of this attempt in the instance's Claude account list.
+    pub account: usize,
     pub cwd: PathBuf,
     pub system_prompt: String,
     /// The runner's session to continue: a Claude session id or a Codex thread id.
@@ -93,7 +94,8 @@ impl Agent {
         let (mut cmd, output) = match (launch.runner, codex) {
             (Runner::Claude, _) => {
                 let mut cmd = claude::command(claude, launch);
-                cmd.envs(launch.env.iter().cloned());
+                cmd.envs(launch.env.iter().cloned())
+                    .env_remove("CLAUDE_CODE_OAUTH_TOKENS");
                 (cmd, Output::Claude(claude::Stream::default()))
             }
             (Runner::Codex, Some(confined)) => (

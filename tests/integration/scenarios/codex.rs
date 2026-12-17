@@ -17,6 +17,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     codex_runner_resumes_the_thread_with_a_prompt_from_mid_turn,
     codex_runner_refuses_without_a_host_sandbox,
     codex_runner_reaches_only_allowed_domains,
+    claude_usage_limit_tries_another_account_first,
     claude_usage_limit_moves_turns_to_codex_until_it_resets,
     runner_directive_keeps_the_session_on_codex,
     runner_directive_keeps_the_session_on_claude_at_the_limit,
@@ -238,11 +239,105 @@ async fn codex_runner_resumes_the_thread_with_a_prompt_from_mid_turn(ctx: Ctx) -
     Ok(())
 }
 
+/// Retry on the backup, skip the primary on the next turn, and return to it as soon as
+/// its limit resets even though the backup is still limited.
+async fn claude_usage_limit_tries_another_account_first(ctx: Ctx) -> Result<()> {
+    let env = vec![
+        (
+            "CLAUDE_CODE_OAUTH_TOKENS",
+            "dummy-primary, dummy-backup".into(),
+        ),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "dummy-old".into()),
+        (
+            "AGENT_ENV",
+            "FAKE_LOG,CLAUDE_CODE_OAUTH_TOKEN,CLAUDE_CODE_OAUTH_TOKENS".into(),
+        ),
+    ];
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            env,
+            ..Setup::default()
+        },
+    )
+    .await?;
+    std::fs::write(h.dir.join(CODEX_SCRIPT), CODEX_TURN)?;
+    std::fs::write(h.dir.join(CLAUDE_LIMIT), "6,")?;
+    let issue = issue(51, "Fix it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s51", &issue, "original")).await? == 200);
+    h.activity("s51", "response", 1).await?;
+    let calls = h.calls("claude");
+    ensure!(calls.len() == 2 && calls[0]["account"] == 1 && calls[1]["account"] == 2);
+    ensure!(
+        calls
+            .iter()
+            .all(|c| c["leaked"] == false && c["prompt"] == "original")
+    );
+    ensure!(calls[1]["resume"] == format!("fake-{}", calls[0]["pid"]));
+    ensure!(
+        thoughts(&h, "s51")
+            .iter()
+            .take_while(|s| *s != "Looking into it.")
+            .any(|s| s.ends_with("switching to Claude account #2"))
+    );
+    ensure!(h.calls("codex").is_empty());
+    let status = h.status().await?;
+    ensure!(status["runner"] == "claude" && status["claude_limited_until"].is_null());
+    let reset = status["claude_accounts"][0]["limited_until"]
+        .as_u64()
+        .context("primary reset")?;
+    ensure!(status["claude_accounts"][1] == json!({"account": 2, "limited_until": null}));
+
+    std::fs::write(h.dir.join(CLAUDE_LIMIT), "6,600")?;
+    ensure!(h.linear(prompted("s51", &issue, "next")).await? == 200);
+    h.activity("s51", "response", 2).await?;
+    ensure!(h.calls("claude").len() == 3 && h.calls("claude")[2]["account"] == 2);
+    let codex = h.calls("codex");
+    ensure!(codex.len() == 1 && codex[0]["prompt"] == "next");
+    ensure!(
+        !codex[0]["env"]
+            .to_string()
+            .contains("CLAUDE_CODE_OAUTH_TOKEN")
+    );
+    let status = h.status().await?;
+    ensure!(status["runner"] == "codex" && status["claude_limited_until"] == reset);
+    ensure!(
+        status["claude_accounts"][1]["limited_until"]
+            .as_u64()
+            .is_some_and(|t| t > reset)
+    );
+    ensure!(!status.to_string().contains("dummy-"));
+    ensure!(!std::fs::read_to_string(h.home.join(".mothership/state.json"))?.contains("dummy-"));
+
+    std::fs::remove_file(h.dir.join(CLAUDE_LIMIT))?;
+    eventually("primary reset", || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.is_ok_and(|n| n.as_secs() >= reset).then_some(())
+    })
+    .await?;
+    ensure!(h.linear(prompted("s51", &issue, "back")).await? == 200);
+    h.activity("s51", "response", 3).await?;
+    ensure!(h.prompt_with("back").await?["account"] == 1);
+    Ok(())
+}
+
 /// A Claude turn that ends on the usage limit runs again, same prompt, on Codex, and says so
 /// first. Until the limit resets, the next turn runs on Codex and resumes its thread; after it,
 /// the session is back on Claude Code and resumes the Claude session.
 async fn claude_usage_limit_moves_turns_to_codex_until_it_resets(ctx: Ctx) -> Result<()> {
-    let h = Harness::start(&ctx, Setup::default()).await?;
+    let env = vec![
+        ("AGENT_ENV", "FAKE_LOG,CLAUDE_CODE_OAUTH_TOKEN".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "dummy-primary".into()),
+    ];
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            env,
+            ..Setup::default()
+        },
+    )
+    .await?;
     std::fs::write(h.dir.join(CODEX_SCRIPT), CODEX_TURN)?;
     std::fs::write(h.dir.join(CLAUDE_LIMIT), "6")?;
     // The hold below is Claude's; Codex must not honour it.
@@ -261,7 +356,7 @@ async fn claude_usage_limit_moves_turns_to_codex_until_it_resets(ctx: Ctx) -> Re
     ensure!(body(&response) == format!("Done: {prompt}"), "{response}");
     let tried = h.calls("claude");
     ensure!(
-        tried.len() == 2 && tried[0]["pid"] == tried[1]["pid"],
+        tried.len() == 2 && tried[0]["account"] == 1 && tried[0]["pid"] == tried[1]["pid"],
         "{tried:?}"
     );
     let codex = h.calls("codex");
@@ -353,9 +448,20 @@ async fn runner_directive_keeps_the_session_on_codex(ctx: Ctx) -> Result<()> {
 /// A session `[runner=claude]` pins that hits Claude Code's usage limit fails with the reason
 /// instead of moving to Codex, and its next turn tries Claude Code again while the limit lasts.
 async fn runner_directive_keeps_the_session_on_claude_at_the_limit(ctx: Ctx) -> Result<()> {
-    let h = Harness::start(&ctx, Setup::default()).await?;
+    let env = vec![(
+        "CLAUDE_CODE_OAUTH_TOKENS",
+        "dummy-primary,dummy-backup".into(),
+    )];
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            env,
+            ..Setup::default()
+        },
+    )
+    .await?;
     std::fs::write(h.dir.join(CODEX_SCRIPT), CODEX_TURN)?;
-    std::fs::write(h.dir.join(CLAUDE_LIMIT), "600")?;
+    std::fs::write(h.dir.join(CLAUDE_LIMIT), "600,600")?;
     let issue = issue(61, "Fix it.");
     h.mock.add_issue(&issue);
     let comment = "@mothership [runner=claude] take a look";
@@ -365,6 +471,8 @@ async fn runner_directive_keeps_the_session_on_claude_at_the_limit(ctx: Ctx) -> 
             == 200
     );
     let error = h.activity("s61", "error", 1).await?;
+    let tried = h.calls("claude");
+    ensure!(tried.len() == 2 && tried[0]["account"] == 1 && tried[1]["account"] == 2);
     ensure!(
         body(&error).starts_with("You've hit your session limit")
             && body(&error).contains("pinned to Claude Code with `[runner=claude]`"),

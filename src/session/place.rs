@@ -63,6 +63,7 @@ impl Place {
         Ok(Launch {
             runner: chosen.runner,
             pinned: chosen.pinned,
+            account: 0,
             settings: settings.agent,
             host_settings: settings.host,
             commands: place.commands,

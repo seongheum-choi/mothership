@@ -1,14 +1,33 @@
-//! Claude Code's usage limit: while it lasts, turns that would run Claude Code run on Codex
-//! instead, unless a message chose the runner, and the first turn after it resets goes back to
-//! Claude Code.
+//! Claude account selection and the move to Codex after all accounts hit their limits.
 
-use crate::shared::Runner;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Whether a turn moves to Codex; `resets_at` and `now` are Unix seconds.
-pub fn applies(configured: Runner, resets_at: u64, now: u64) -> bool {
-    configured == Runner::Claude && now < resets_at
+/// Active resets in configuration order, with one entry for the CLI login when no token is set.
+pub struct Limits(pub Vec<Option<u64>>);
+
+impl Limits {
+    /// Even a refusal without a reset time must not loop back to the same token.
+    pub fn available(&self, tried: &[usize]) -> Option<usize> {
+        (0..self.0.len()).find(|i| self.0[*i].is_none() && !tried.contains(i))
+    }
+
+    /// The first reset only applies when every entry has a reset. `None` sorts first.
+    pub fn until(&self) -> Option<u64> {
+        self.0.iter().copied().min().flatten()
+    }
+
+    pub fn status(&self) -> Vec<serde_json::Value> {
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(i, at)| {
+                serde_json::json!({
+                    "account": i + 1, "limited_until": at
+                })
+            })
+            .collect()
+    }
 }
 
 /// Added to the failure of a turn that hit the limit on a session `[runner=claude]` keeps on
@@ -77,10 +96,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn applies_to_claude_until_the_reset() {
-        assert!(applies(Runner::Claude, 100, 99));
-        assert!(!applies(Runner::Claude, 100, 100));
-        assert!(!applies(Runner::Codex, 100, 99));
+    fn picks_the_first_available_account_once_and_the_earliest_reset() {
+        let limits = Limits(vec![Some(200), None, None]);
+        assert_eq!(limits.available(&[]), Some(1));
+        assert_eq!(limits.available(&[1]), Some(2));
+        assert_eq!(limits.available(&[1, 2]), None);
+        assert_eq!(limits.until(), None);
+        let all = Limits(vec![Some(200), Some(100)]);
+        assert_eq!(all.available(&[]), None);
+        assert_eq!(all.until(), Some(100));
+        assert_eq!(Limits(vec![None, Some(100)]).available(&[]), Some(0));
     }
 
     #[test]

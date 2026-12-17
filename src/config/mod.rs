@@ -3,6 +3,7 @@
 //! while running (`reload.rs`); the repositories (`repos/`) and working modes (`modes/`) under
 //! `<home>`, and the sandbox rules and ingress tunnel made from the settings.
 
+mod accounts;
 pub mod git_credentials;
 mod model;
 pub mod modes;
@@ -46,8 +47,9 @@ pub struct Config {
     /// Exported to every agent process as `MOTHERSHIP_AGENT`, so hooks and skills can tell
     /// which deployment they run under.
     pub agent_name: String,
+    pub accounts: accounts::Accounts,
     /// Secrets and settings forwarded into every agent process, resolved from the `AGENT_ENV`
-    /// key list so values like `CLAUDE_CODE_OAUTH_TOKEN` can live only in `<home>/.env`.
+    /// key list, excluding the Claude credentials selected for each attempt.
     pub agent_env: Vec<(String, String)>,
     /// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`, opened to every agent's commands.
     pub sandbox: sandbox::Paths,
@@ -127,13 +129,16 @@ impl Config {
             refresh_token: vars.get("LINEAR_REFRESH_TOKEN").unwrap_or_default(),
         });
 
+        let mut keys = vars.list("AGENT_ENV");
+        let accounts = accounts::Accounts::load(&vars, &mut keys);
         Ok(Self {
             bind: vars.get("BIND").unwrap_or_else(|| "127.0.0.1:3456".into()),
             base_url: vars.require("BASE_URL")?.trim_end_matches('/').to_string(),
             agent_name: vars
                 .get("AGENT_NAME")
                 .unwrap_or_else(|| "mothership".into()),
-            agent_env: vars.resolve_keys(&vars.list("AGENT_ENV")),
+            accounts,
+            agent_env: vars.resolve_keys(&keys),
             sandbox: sandbox_paths(&vars, &user_home)?,
             linear: LinearConfig::from_vars(&vars, seed_tokens)?,
             zulip,

@@ -57,7 +57,10 @@ impl App {
             }
             checked => checked?,
         }
-        let store = Arc::new(Store::open(cfg.home.join("state.json"))?);
+        let store = Arc::new(Store::open(
+            cfg.home.join("state.json"),
+            cfg.accounts.limit_keys(),
+        )?);
         if let Some(seed) = &cfg.linear.seed_tokens {
             store.seed_linear_tokens(seed);
         }

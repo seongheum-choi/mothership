@@ -19,10 +19,11 @@ struct State {
     linear: Tokens,
     #[serde(default)]
     sessions: HashMap<String, SessionRec>,
-    /// When Claude Code's usage limit resets (Unix seconds), as the turn that hit it said. Until
-    /// then turns run on Codex; the whole instance shares the one account.
-    #[serde(default)]
+    /// Legacy single-account reset, assigned to the first account on upgrade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_resets_at: Option<u64>,
+    #[serde(default)]
+    claude_limits: HashMap<String, u64>,
     /// The GitHub App user token agents get as `GH_TOKEN`, from the device flow login.
     #[serde(default)]
     github_user: Option<UserTokens>,
@@ -35,18 +36,23 @@ struct State {
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
+    accounts: Vec<String>,
 }
 
 impl Store {
-    pub fn open(path: PathBuf) -> anyhow::Result<Self> {
+    pub fn open(path: PathBuf, accounts: Vec<String>) -> anyhow::Result<Self> {
         let mut state: State = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.into()),
         };
+        if let Some(at) = state.claude_resets_at.take() {
+            state.claude_limits.insert(accounts[0].clone(), at);
+        }
         state.sessions.values_mut().for_each(upgrade);
         Ok(Self {
             path,
+            accounts,
             state: Mutex::new(state),
         })
     }
@@ -96,14 +102,23 @@ impl Store {
     }
 
     /// When Claude Code's usage limit resets (Unix seconds), as the turn that hit it said.
-    pub fn claude_resets_at(&self) -> Option<u64> {
-        self.read(|s| s.claude_resets_at)
+    pub fn claude_limits(&self, now: u64) -> Vec<Option<u64>> {
+        self.read(|s| {
+            self.accounts
+                .iter()
+                .map(|id| s.claude_limits.get(id).copied().filter(|at| *at > now))
+                .collect()
+        })
     }
 
     /// Records a reset at `reported`, keeping the later of it and the one stored: two sessions
     /// hitting the limit at once would otherwise leave whichever wrote last, shortening the wait.
-    pub fn note_claude_limit(&self, reported: u64) {
-        self.update(|s| s.claude_resets_at = Some(later(s.claude_resets_at, reported)));
+    pub fn note_claude_limit(&self, index: usize, reported: u64) {
+        let id = &self.accounts[index];
+        self.update(|s| {
+            let at = later(s.claude_limits.get(id).copied(), reported);
+            s.claude_limits.insert(id.clone(), at);
+        });
     }
 
     /// The hash of repository `repo`'s mise config last installed for `mise_install`.
@@ -287,20 +302,24 @@ mod tests {
             "mise_installed": {"app": "h1"},
         });
         std::fs::write(&path, old.to_string()).unwrap();
-        let store = Store::open(path.clone()).unwrap();
+        let store = Store::open(path.clone(), vec!["first".into(), "second".into()]).unwrap();
         assert_eq!(store.linear_tokens().access_token, "lin");
         assert_eq!(store.github_user().unwrap().access_token, "gh");
         assert_eq!(store.mise_installed("app").as_deref(), Some("h1"));
         let rec = store.session("s1").unwrap();
         assert_eq!(rec.resume(Runner::Claude).as_deref(), Some("c1"));
-        store.note_claude_limit(100);
-        assert_eq!(store.claude_resets_at(), Some(200), "the later reset stays");
+        store.note_claude_limit(0, 100);
+        store.note_claude_limit(1, 150);
+        assert_eq!(store.claude_limits(150), [Some(200), None]);
+        let reopened = Store::open(path.clone(), vec!["second".into(), "first".into()]).unwrap();
+        assert_eq!(reopened.claude_limits(0), [Some(150), Some(200)]);
         let held = store.update_sessions(|key, rec| Some((key.to_string(), rec.held.take()?)));
         assert_eq!(held, [("s1".to_string(), "later".to_string())]);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["linear"], old["linear"]);
-        assert_eq!(saved["claude_resets_at"], 200);
+        assert!(saved.get("claude_resets_at").is_none());
+        assert_eq!(saved["claude_limits"]["first"], 200);
         assert_eq!(saved["mise_installed"], old["mise_installed"]);
         assert_eq!(saved["sessions"]["s1"]["agent_sessions"]["claude"], "c1");
         assert!(saved["sessions"]["s1"]["held"].is_null());

@@ -11,7 +11,7 @@ pub use directives::record;
 
 use super::Outcome;
 use crate::{
-    agent::{Models, limit},
+    agent::Models,
     config::ModelDefaults,
     instance::Instance,
     shared::{Launched, SessionRec},
@@ -37,17 +37,16 @@ pub struct Chosen {
     /// A message chose the runner, so a usage limit does not move the turn.
     pub pinned: bool,
     pub models: Models,
-    /// The turn's first thought: what changed since the last turn, and a usage limit switch.
+    /// The turn's first thought: what changed since the last turn.
     pub note: Option<String>,
 }
 
 /// What the next turn of `key` runs on and with and, when that changed since its last turn (or
 /// anything but the instance defaults decided it on its first), the line that says so.
 pub fn for_turn(instance: &Instance, key: &str, rec: &SessionRec, scopes: &Scopes<'_>) -> Chosen {
-    // The turn's defaults and its usage limit come from one look at `.env`.
     instance.refresh();
     let defaults = instance.models();
-    let mut chosen = choose(rec, scopes, &defaults);
+    let chosen = choose(rec, scopes, &defaults);
     let launched = Launched {
         runner: Some(chosen.runner),
         model: chosen.models.model.clone(),
@@ -55,16 +54,6 @@ pub fn for_turn(instance: &Instance, key: &str, rec: &SessionRec, scopes: &Scope
         effort: chosen.models.effort.clone(),
     };
     instance.update_session(key, |rec| rec.launched = Some(launched));
-    if !chosen.pinned
-        && let Some(resets_at) = instance.claude_limit(chosen.runner)
-    {
-        chosen.runner = Runner::Codex;
-        let limited = limit::still_limited(resets_at);
-        chosen.note = Some(match chosen.note.take() {
-            Some(note) => format!("{limited}\n\n{note}"),
-            None => limited,
-        });
-    }
     chosen
 }
 
