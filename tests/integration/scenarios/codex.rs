@@ -23,9 +23,10 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     runner_directive_keeps_the_session_on_claude_at_the_limit,
 ];
 
-/// What the fake codex plays back: a reasoning summary, a shell command and the answer.
+/// What the fake codex plays back: reasoning, a progress message, a command and the answer.
 const CODEX_TURN: &str = r#"{"type":"turn.started"}
 {"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Looking into it."}}
+{"type":"item.completed","item":{"id":"progress","type":"agent_message","text":"Checking the worktree."}}
 {"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls","aggregated_output":"","exit_code":null,"status":"in_progress"}}
 {"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls","aggregated_output":"","exit_code":0,"status":"completed"}}
 {"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Done: {prompt}"}}
@@ -61,7 +62,8 @@ async fn codex_runner_answers_with_thoughts_and_a_response(ctx: Ctx) -> Result<(
     ensure!(body(&response) == "Done: context of SH-40", "{response}");
     let thoughts = thoughts(&h, "s40");
     ensure!(
-        thoughts.contains(&"Looking into it.".into()),
+        thoughts.contains(&"Looking into it.".into())
+            && thoughts.contains(&"Checking the worktree.".into()),
         "{thoughts:?}"
     );
     ensure!(
@@ -355,6 +357,7 @@ async fn claude_usage_limit_moves_turns_to_codex_until_it_resets(ctx: Ctx) -> Re
     ensure!(h.linear(prompted("s50", &issue, &more)).await? == 200);
 
     let response = h.activity("s50", "response", 1).await?;
+    h.logged("[s50] codex usage:").await?;
     let prompt = format!("{context}\n\n{more}");
     ensure!(body(&response) == format!("Done: {prompt}"), "{response}");
     let tried = h.calls("claude");

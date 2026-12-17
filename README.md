@@ -261,6 +261,16 @@ Limits of this first version:
 - No Linear MCP, `MCP_CONFIGS`, repository `mcp_configs` or `<home>/plugins`; configure MCP servers and skills in Codex's own config (`~/.codex`).
 - `CLAUDE_FALLBACK_MODEL` does not apply, and `CLAUDE_CODE_OAUTH_TOKEN` is irrelevant; Codex uses its own login.
 
+#### When Codex reports unfinished work
+
+A [non-interactive Codex turn](https://developers.openai.com/codex/noninteractive/) can complete with an answer like “rebuild incomplete”. Mothership waits for `turn.completed` even if Codex sends several `agent_message` items. It returns the last message and does not check the work or automatically ask Codex to continue.
+
+Look for `[<session>] codex usage:` followed by `turn answered after` in the service log. That pair shows Codex reported completion. For `turn failed` or `turn stopped`, check the reason on that line. The start watchdog ends at `thread.started`. Mothership sets no time, tool call count or total output size limit on the running Codex turn. The one-hour timeout for separate [host runs](#host-runs) does not apply.
+
+After a switch from Claude, include the current branch, remaining steps and a way to verify each one. Codex gets the current turn's prompts and the worktree, but has its own conversation history. For a stack rewrite, ask it to rebuild and test one layer at a time, reporting each new commit and the next layer as it goes. If it stops early, reply in the same session with the next layer and its checks. Use `[runner=codex]` to stay on that thread even after Claude's limit resets.
+
+For complex work, try `[effort=high]` if the model supports it. This changes reasoning effort without guaranteeing completion. In [Codex configuration](https://developers.openai.com/codex/config-reference/), `model_auto_compact_token_limit` determines when to compact history and `tool_output_token_limit` controls how much of each tool result goes into history. Neither sets a turn deadline.
+
 #### Host runs
 
 A Claude Code session cannot start Codex from Bash: its sandbox keeps Codex's binary and login (`~/.codex`) out of reach, and Codex's own sandbox cannot start inside another Seatbelt sandbox. Some setup fails there too: Claude Code's sandbox refuses writes to any `.idea` directory, so `pnpm install` fails on a dependency that ships one. So mothership runs these for the session. The agent writes a request into `$MOTHERSHIP_RUNS`, its session's directory `<home>/progress/<session>/`, as a file renamed into place once whole:
