@@ -1,63 +1,9 @@
 //! Real smart HTTP fetch and push through the Gerrit gateway.
 
 use crate::worktree::ensure;
-use axum::{
-    Router,
-    body::Bytes,
-    http::{HeaderMap, StatusCode, Uri},
-};
-use std::path::{Path, PathBuf};
-use std::{io::Write, process::Stdio};
+use std::path::Path;
 
-async fn authenticated_origin(root: PathBuf) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
-        let root = root.clone();
-        async move {
-            if headers.get("authorization").and_then(|h| h.to_str().ok())
-                != Some("Basic YWNtZS1ib3Q6c2VjcmV0")
-            {
-                return Err(StatusCode::UNAUTHORIZED);
-            }
-            let (service, advertise) = match uri.path_and_query().unwrap().as_str() {
-                "/a/app/info/refs?service=git-upload-pack" => ("git-upload-pack", true),
-                "/a/app/info/refs?service=git-receive-pack" => ("git-receive-pack", true),
-                "/a/app/git-upload-pack" => ("git-upload-pack", false),
-                "/a/app/git-receive-pack" => ("git-receive-pack", false),
-                _ => return Err(StatusCode::NOT_FOUND),
-            };
-            let mut command = std::process::Command::new(service);
-            command.arg("--stateless-rpc");
-            let mut data = Vec::new();
-            let kind = if advertise {
-                command.arg("--advertise-refs");
-                let line = format!("# service={service}\n");
-                data.extend(format!("{:04x}{line}0000", line.len() + 4).as_bytes());
-                "advertisement"
-            } else {
-                "result"
-            };
-
-            let mut child = command
-                .arg(root)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&body).unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert!(out.status.success());
-            data.extend(out.stdout);
-            Ok((
-                [("content-type", format!("application/x-{service}-{kind}"))],
-                data,
-            ))
-        }
-    });
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    url
-}
+mod http;
 
 fn run(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
@@ -83,7 +29,7 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
     run(&src, &["commit", "-q", "--allow-empty", "-m", "first"]);
     run(&tmp, &["clone", "-q", "--bare", "src", "origin.git"]);
     run(&tmp, &["clone", "-q", "origin.git", "clone"]);
-    let url = authenticated_origin(origin.clone()).await;
+    let url = http::authenticated_origin(origin.clone()).await;
     run(
         &clone,
         &["remote", "set-url", "origin", &format!("{url}/a/app")],
@@ -127,7 +73,7 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
         mention: "acme-bot".into(),
     };
     let mut env = base.clone();
-    let (proxy, _) = super::proxy::listen(&gerrit).unwrap();
+    let (proxy, router) = super::proxy::listen(&gerrit).unwrap();
     env.extend(proxy.git_env());
     let fresh = ensure(&clone, &tmp.join("A-2"), "a-2", "main", &env)
         .await
@@ -143,18 +89,71 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
         &["remote", "set-url", "origin", &format!("{named}/a/app")],
     );
     let mut agent = base;
-    let _grant = proxy.grant(&mut agent);
-    let pushed = tokio::process::Command::new("git")
-        .current_dir(&fresh)
-        .envs(agent)
-        .args(["push", "origin", "HEAD:refs/for/main%topic=A-2"])
-        .output()
-        .await
-        .unwrap();
-    assert!(pushed.status.success(), "{pushed:?}");
+    let _grant = proxy.grant(&mut agent, &format!("{url}/a/app")).unwrap();
+    #[cfg(target_os = "linux")]
+    let seen = http::bash_proxy(router, &mut agent).await;
+    #[cfg(not(target_os = "linux"))]
+    drop(router);
+    push(&fresh, &agent, "HEAD:refs/for/main%topic=A-2", true).await;
+    push(&fresh, &agent, ":refs/for/main%topic=A-2", false).await;
+    push(&fresh, &agent, "HEAD:refs/heads/other", false).await;
+    push(&fresh, &agent, "HEAD:refs/meta/config", false).await;
+    #[cfg(target_os = "linux")]
+    check_bash(&tmp, agent, &seen).await;
     assert_eq!(
         run(&origin, &["rev-parse", "refs/for/main%topic=A-2"]),
         run(&fresh, &["rev-parse", "HEAD"])
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+async fn push(dir: &Path, env: &[(String, String)], target: &str, allowed: bool) {
+    let out = tokio::process::Command::new("git")
+        .current_dir(dir)
+        .envs(env.iter().cloned())
+        .args(["push", "origin", target])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(out.status.success(), allowed, "{out:?}");
+    if !allowed {
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("403"),
+            "{out:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn check_bash(
+    tmp: &Path,
+    agent: Vec<(String, String)>,
+    seen: &std::sync::Mutex<Vec<String>>,
+) {
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.ends_with("/git-receive-pack"))
+    );
+    if std::process::Command::new("jq")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        let bin = super::reply::install(tmp).unwrap();
+        let out = tokio::process::Command::new("bash")
+            .args(["-c", r#"echo done | "$1/gerrit-reply" 12 current"#, "test"])
+            .arg(bin)
+            .envs(agent)
+            .output()
+            .await
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            seen.lock()
+                .unwrap()
+                .contains(&"/review/12/current".to_string())
+        );
+    }
 }

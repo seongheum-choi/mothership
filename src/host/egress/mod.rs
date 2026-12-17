@@ -157,7 +157,12 @@ impl Egress {
             None => return Vec::new(),
         };
         let url = format!("http://127.0.0.1:{port}");
-        let local = "localhost,127.0.0.1,::1".to_string();
+        let mut local = "localhost,127.0.0.1,::1".to_string();
+        if matches!(self.at, Some(At::Unix { .. })) {
+            // Unlike Claude Bash, this namespace has its own bridge to the Gerrit socket.
+            local.push(',');
+            local.push_str(crate::config::git_credentials::LOOPBACK);
+        }
         let mut env: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
             .into_iter()
             .flat_map(|k| [k.to_string(), k.to_ascii_lowercase()])

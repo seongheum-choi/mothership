@@ -57,7 +57,10 @@ impl GerritMock {
                 get(|headers: HeaderMap, uri: axum::http::Uri| async move {
                     if authorized(&headers)
                         && uri.query()
-                            == Some(&format!("q=commit:{}+-is:abandoned", "a".repeat(40)))
+                            == Some(&format!(
+                                "q=project:team%2Fapp+commit:{}+-is:abandoned",
+                                "a".repeat(40)
+                            ))
                     {
                         gerrit_json(&json!([{"_number":12}]))
                     } else {
@@ -111,11 +114,14 @@ async fn review(
     if !authorized(&headers) {
         return (StatusCode::UNAUTHORIZED, "Unauthorized".into());
     }
+    if change != "team/app~12" {
+        return (StatusCode::NOT_FOUND, "No such change in project".into());
+    }
     recorded
         .lock()
         .expect("gerrit mock poisoned")
         .reviews
-        .push((change, revision, body));
+        .push(("12".into(), revision, body));
     gerrit_json(&json!({}))
 }
 

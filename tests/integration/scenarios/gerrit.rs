@@ -14,6 +14,7 @@ use tokio::io::AsyncWriteExt;
 pub const ALL: &[(&str, Scenario)] = scenarios![
     gerrit_sessions_push_for_review_and_reply,
     gerrit_password_stays_out_of_codex,
+    gerrit_access_requires_an_allowed_host,
     gerrit_review_continues_the_session_of_its_topic,
 ];
 
@@ -28,6 +29,7 @@ async fn gerrit_reply(h: &Harness, args: &[&str], body: &str) -> Result<i32> {
     let script = h.home.join(".mothership/gerrit-reply/gerrit-reply");
     let mut child = tokio::process::Command::new(script)
         .args(args)
+        .env("no_proxy", "*")
         .env(
             "MOTHERSHIP_GERRIT_PROXY",
             agent["proxy"].as_str().context("proxy")?,
@@ -63,7 +65,7 @@ async fn check_proxy(call: &Value) -> Result<()> {
     );
     let proxy = call["proxy"].as_str().context("proxy")?;
     let grant = call["grant"].as_str().context("grant")?;
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder().no_proxy().build()?;
     let lookup = format!("{proxy}/commit/{}", "a".repeat(40));
     ensure!(
         client
@@ -93,6 +95,39 @@ async fn check_proxy(call: &Value) -> Result<()> {
             .status()
             == 403
     );
+    ensure!(
+        client
+            .get(format!(
+                "{proxy}/git/other/info/refs?service=git-upload-pack"
+            ))
+            .bearer_auth(grant)
+            .send()
+            .await?
+            .status()
+            == 403
+    );
+    Ok(())
+}
+
+async fn gerrit_access_requires_an_allowed_host(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(
+        &ctx,
+        Setup {
+            gerrit: true,
+            repos: vec![("app", ORIGIN)],
+            ..Setup::default()
+        },
+    )
+    .await?;
+    std::fs::write(
+        h.home.join(".mothership/allowed-domains"),
+        "other.example\n",
+    )?;
+    let issue = issue(33, "Ship it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s33", &issue, "context of SH-33")).await? == 200);
+    let call = h.prompt_with("context of SH-33").await?;
+    ensure!(call["grant"].is_null() && call["proxy"].is_null());
     Ok(())
 }
 
@@ -101,6 +136,7 @@ async fn gerrit_password_stays_out_of_codex(ctx: Ctx) -> Result<()> {
         &ctx,
         Setup {
             gerrit: true,
+            repos: vec![("app", ORIGIN)],
             env: vec![("AGENT_ENV", "FAKE_LOG,GERRIT_HTTP_PASSWORD".into())],
             ..Setup::default()
         },
@@ -132,6 +168,7 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
     }
     let setup = Setup {
         gerrit: true,
+        repos: vec![("app", ORIGIN)],
         env: vec![
             ("REVIEW_BACKEND", "gerrit".into()),
             ("AGENT_ENV", "FAKE_LOG,GERRIT_HTTP_PASSWORD".into()),
@@ -139,6 +176,7 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
         ..Setup::default()
     };
     let h = Harness::start(&ctx, setup).await?;
+    std::fs::write(h.home.join(".mothership/allowed-domains"), "127.0.0.1\n")?;
     let issue = issue(30, "Ship it.");
     h.mock.add_issue(&issue);
     ensure!(
@@ -149,6 +187,13 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
     let call = h.prompt_with("context of SH-30").await?;
     check_proxy(&call).await?;
     let args = argv(&call);
+    #[cfg(target_os = "linux")]
+    {
+        let settings: Value = serde_json::from_str(flag(&args, "--settings")?)?;
+        ensure!(
+            settings["sandbox"]["network"]["allowedDomains"] == json!(["127.0.0.1", "127.0.0.2"])
+        );
+    }
     let system_prompt = flag(&args, "--append-system-prompt")?;
     ensure!(
         system_prompt.contains("HEAD:refs/for/<base>%topic=<issue key>"),
@@ -178,6 +223,7 @@ async fn gerrit_sessions_push_for_review_and_reply(ctx: Ctx) -> Result<()> {
             "usage: {args:?}"
         );
     }
+    ensure!(gerrit_reply(&h, &["99", "current"], "Other project").await? == 1);
     let reviews = h
         .gerrit
         .as_ref()

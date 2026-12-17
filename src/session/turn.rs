@@ -103,7 +103,7 @@ impl<S: Surface> Turn<'_, S> {
         if let Some(text) = launch.note.take() {
             surface.update(key, Update::thought(text)).await;
         }
-        let _gerrit = instance.set_turn_env(&mut launch.env).await;
+        let _gerrit = instance.set_turn_env(key, &mut launch).await;
         let (mut progress, mut host) = prepare(instance, key, &mut launch)?;
         let driven = tokio::select! {
             driven = self.drive_all(launch, prompt, tickets, rx, queued, &mut progress) => driven,

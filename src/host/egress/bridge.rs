@@ -2,6 +2,7 @@
 //! it listens on the namespace's loopback, hands each connection on to the proxy's Unix socket,
 //! which its mounts still reach, and runs the confined command beside it.
 
+use crate::config::git_credentials::LOOPBACK;
 use std::{
     io,
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
@@ -24,16 +25,26 @@ pub const COMMAND: &str = "egress-bridge";
 /// Relays connections to `port` on the loopback to `socket` while `argv` runs, and exits as it
 /// did: with its code, or 128 and the signal that ended it.
 pub fn run(socket: &Path, port: u16, argv: &[String]) -> io::Result<ExitCode> {
+    let proxy = std::env::var("MOTHERSHIP_GERRIT_PROXY").ok();
+    run_with_proxy(socket, port, argv, proxy.as_deref())
+}
+
+fn run_with_proxy(
+    socket: &Path,
+    port: u16,
+    argv: &[String],
+    proxy: Option<&str>,
+) -> io::Result<ExitCode> {
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| io::Error::other("nothing to run"))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-    if let Ok(url) = std::env::var("MOTHERSHIP_GERRIT_PROXY")
+    if let Some(url) = proxy
         && let Some(port) = url
-            .strip_prefix("http://127.0.0.1:")
+            .strip_prefix(&format!("http://{LOOPBACK}:"))
             .and_then(|s| s.parse::<u16>().ok())
     {
-        let gerrit = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let gerrit = TcpListener::bind((LOOPBACK, port))?;
         let target = socket.with_file_name("gerrit.sock");
         std::thread::spawn(move || accept(&gerrit, &target));
     }
@@ -88,10 +99,23 @@ mod tests {
 
     #[test]
     fn relays_the_loopback_to_the_socket_while_the_command_runs() {
-        let dir = std::env::temp_dir().join(format!("mothership-bridge-{}", std::process::id()));
+        check_relay(false);
+    }
+
+    #[test]
+    fn relays_the_gerrit_port_to_gerrit_sock() {
+        check_relay(true);
+    }
+
+    fn check_relay(gerrit: bool) {
+        let dir = std::env::temp_dir().join(format!("ms-bridge-{gerrit}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("proxy.sock");
-        let proxy = match std::os::unix::net::UnixListener::bind(&socket) {
+        let proxy = match std::os::unix::net::UnixListener::bind(if gerrit {
+            dir.join("gerrit.sock")
+        } else {
+            socket.clone()
+        }) {
             Ok(proxy) => proxy,
             // Under an agent's own sandbox, which refuses Unix sockets.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -106,12 +130,13 @@ mod tests {
             s.read_exact(&mut got).unwrap();
             s.write_all(&got.map(|b| b.to_ascii_uppercase())).unwrap();
         });
-        let port = TcpListener::bind("127.0.0.1:0")
+        let host = if gerrit { LOOPBACK } else { "127.0.0.1" };
+        let port = TcpListener::bind((host, 0))
             .and_then(|l| l.local_addr())
             .unwrap()
             .port();
         let script = format!(
-            "exec 3<>/dev/tcp/127.0.0.1/{port} && printf ping >&3 && read -r -n 4 got <&3 && \
+            "exec 3<>/dev/tcp/{host}/{port} && printf ping >&3 && read -r -n 4 got <&3 && \
              [ \"$got\" = PING ] && exit 7"
         );
         // bash for its `/dev/tcp`; where there is none, only the exit code is checked.
@@ -120,7 +145,12 @@ mod tests {
         } else {
             ["/bin/sh", "-c", "exit 7"].map(String::from).to_vec()
         };
-        assert_eq!(run(&socket, port, &argv).unwrap(), ExitCode::from(7));
+        let url = gerrit.then(|| format!("http://{host}:{port}"));
+        let egress = if gerrit { 0 } else { port };
+        assert_eq!(
+            run_with_proxy(&socket, egress, &argv, url.as_deref()).unwrap(),
+            ExitCode::from(7)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
