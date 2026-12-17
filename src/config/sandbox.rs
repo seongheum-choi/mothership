@@ -1,6 +1,8 @@
 //! Keeps agents out of the rest of the home directory (SSH keys, cloud credentials, notes) and
 //! from editing what later sessions run with in `MOTHERSHIP_HOME`.
 
+use super::vars::{Vars, parse_home_entries, parse_paths};
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +23,24 @@ pub struct Paths {
     /// `$CREDENTIALS_DIRECTORY`: denied to read whatever else allows it, as it holds the
     /// instance's secrets like `.env` does.
     pub hidden: Vec<PathBuf>,
+}
+
+/// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`, and the credentials directory to
+/// hide; each session adds its own directory under the progress directory (see
+/// [`super::Config::session_dir`]).
+pub(super) fn paths(vars: &Vars, user_home: &Path) -> Result<Paths> {
+    type Parse = fn(&str, Option<&str>, &Path) -> Result<Vec<PathBuf>>;
+    let setting = |key: &str, parse: Parse| parse(key, vars.get(key).as_deref(), user_home);
+    Ok(Paths {
+        read: setting("SANDBOX_READ", parse_paths)?,
+        write: setting("SANDBOX_WRITE", parse_paths)?,
+        skip_deny: setting("SANDBOX_SKIP_DENY", parse_home_entries)?,
+        hidden: vars
+            .credentials_dir()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect(),
+    })
 }
 
 /// Claude Code settings that deny reads of every home entry not on the way to `workspace`,
@@ -62,6 +82,11 @@ pub fn settings(
         .collect();
     let mut deny = deny_rules(home, &allowed, READ);
     deny.extend((paths.hidden.iter()).map(|path| format!("{READ}(/{}/**)", path.display())));
+    // The state directory can be outside HOME or explicitly opened for reading.
+    let dotenv = format!("{READ}(/{}/.env)", state.display());
+    if !deny.contains(&dotenv) {
+        deny.push(dotenv);
+    }
     deny.extend(deny_rules(state, &writable, EDIT));
     if let (Some(clone_git), Some(git_dir)) = (&clone_git, &git_dir) {
         deny.extend(git_dir_rules(clone_git, git_dir));

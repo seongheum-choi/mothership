@@ -186,7 +186,7 @@ impl Drop for Group {
 }
 
 fn kill_group(pgid: u32) {
-    let _ = std::process::Command::new("kill")
+    let _ = crate::config::accounts::host_command("kill")
         .args(["-KILL", "--", &format!("-{pgid}")])
         .stderr(Stdio::null())
         .status();

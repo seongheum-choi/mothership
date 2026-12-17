@@ -78,6 +78,14 @@ impl Egress {
         Self { state, at }
     }
 
+    /// A local gateway must not give a turn access to a host absent from its allowlist.
+    pub fn permits_url(&self, url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| allow::allowed(&self.state, host).is_some())
+        })
+    }
+
     /// No proxy: restricted runs fail.
     #[cfg(test)]
     pub fn off() -> Self {

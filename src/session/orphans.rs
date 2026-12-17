@@ -3,7 +3,7 @@
 //! process tree and its process group, and killed.
 
 use crate::instance::Instance;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Kills every process of this user whose environment names the progress file of one of the
 /// sessions `keys` (see [`Instance::session_dir`]), and logs what it killed.
@@ -23,7 +23,7 @@ pub fn kill_left<'a>(instance: &Instance, keys: impl IntoIterator<Item = &'a str
         .collect();
     // `x` lists processes without a terminal too, `e` appends each one's environment; the same
     // flags work on procps and macOS.
-    let listed = Command::new("ps")
+    let listed = crate::config::accounts::host_command("ps")
         .args(["exww", "-o", "pid=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -39,7 +39,7 @@ pub fn kill_left<'a>(instance: &Instance, keys: impl IntoIterator<Item = &'a str
         if pid == std::process::id() {
             continue;
         }
-        let killed = Command::new("kill")
+        let killed = crate::config::accounts::host_command("kill")
             .args(["-KILL", &pid.to_string()])
             .stderr(Stdio::null())
             .status()
@@ -66,6 +66,7 @@ fn matching(ps: &str, needles: &[String]) -> Vec<(u32, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn finds_a_needle_only_as_a_whole_word() {

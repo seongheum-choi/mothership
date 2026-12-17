@@ -28,6 +28,15 @@ pub fn run(socket: &Path, port: u16, argv: &[String]) -> io::Result<ExitCode> {
         .split_first()
         .ok_or_else(|| io::Error::other("nothing to run"))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    if let Ok(url) = std::env::var("MOTHERSHIP_GERRIT_PROXY")
+        && let Some(port) = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|s| s.parse::<u16>().ok())
+    {
+        let gerrit = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let target = socket.with_file_name("gerrit.sock");
+        std::thread::spawn(move || accept(&gerrit, &target));
+    }
     let socket = socket.to_path_buf();
     std::thread::spawn(move || accept(&listener, &socket));
     let status = Command::new(program).args(rest).status()?;

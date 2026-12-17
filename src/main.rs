@@ -42,6 +42,12 @@ async fn serve() -> Result<()> {
         .with_ansi(std::io::stdout().is_terminal()) // plain text in pm2/systemd logs
         .init();
     let mut cfg = config::Config::load()?;
+    // An inherited password would otherwise remain readable through /proc/<pid>/environ.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os(config::git_credentials::PASSWORD).is_some() {
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+            .context("protecting the service environment")?;
+    }
     host::reset_run_root(&cfg.home).context("preparing the host run directory")?;
     let stops = [cfg.worktrees_dir.clone(), cfg.home.join("repos")];
     let stops = config::sandbox::dotenv_stops(&cfg.home, &stops);

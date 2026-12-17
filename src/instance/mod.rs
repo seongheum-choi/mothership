@@ -99,9 +99,17 @@ impl Instance {
     }
 
     /// Puts the variables [`TurnEnv`] gives this turn in `env`, in place of those `AGENT_ENV`
-    /// forwarded.
-    pub async fn set_turn_env(&self, env: &mut Vec<(String, String)>) {
+    /// forwarded. Keep the returned Gerrit grant until the last host run stops.
+    pub async fn set_turn_env(
+        &self,
+        env: &mut Vec<(String, String)>,
+    ) -> Option<crate::config::git_credentials::Access> {
         replace_env(env, (self.turn_env)().await);
+        let gerrit = self.cfg.gerrit.as_ref()?;
+        if !self.egress.permits_url(&gerrit.url) {
+            return None;
+        }
+        self.cfg.gerrit_proxy.as_ref().map(|proxy| proxy.grant(env))
     }
 
     /// The repositories in effect now; hold on to the list for a consistent view.

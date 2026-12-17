@@ -44,7 +44,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cfg: Config) -> Result<Arc<Self>> {
+    pub fn new(mut cfg: Config) -> Result<Arc<Self>> {
+        if let Some(gerrit) = &cfg.gerrit {
+            cfg.gerrit_proxy = Some(
+                crate::review::gerrit::proxy::start(gerrit, crate::host::gerrit_socket(&cfg))
+                    .context("starting the Gerrit proxy")?,
+            );
+        }
         let cfg = Arc::new(cfg);
         std::fs::create_dir_all(&cfg.home)
             .with_context(|| format!("creating {}", cfg.home.display()))?;

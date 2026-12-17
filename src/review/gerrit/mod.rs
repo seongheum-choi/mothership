@@ -9,8 +9,11 @@
 
 mod api;
 mod event;
+#[cfg(test)]
+mod git_test;
 mod project;
 mod prompt;
+pub mod proxy;
 mod reply;
 mod route;
 

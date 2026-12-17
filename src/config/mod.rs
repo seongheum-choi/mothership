@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 use tunnel::Tunnel;
-use vars::{Vars, parse_home_entries, parse_paths};
+use vars::Vars;
 
 const DEFAULT_HOST_SANDBOX: &str = if cfg!(target_os = "macos") {
     "/usr/bin/sandbox-exec"
@@ -59,6 +59,8 @@ pub struct Config {
     /// `GITHUB_APP_CLIENT_ID`: the app whose user token agents get as `GH_TOKEN`.
     pub github_app: Option<GitHubAppConfig>,
     pub gerrit: Option<GerritConfig>,
+    /// Set by the composition root when it binds the Gerrit listener.
+    pub gerrit_proxy: Option<std::sync::Arc<git_credentials::Proxy>>,
     pub worktrees_dir: PathBuf,
     pub agent: AgentConfig,
     /// Extra MCP config files for every session, next to the Linear one.
@@ -130,6 +132,7 @@ impl Config {
         });
 
         let mut keys = vars.list("AGENT_ENV");
+        keys.retain(|k| k != git_credentials::PASSWORD);
         let accounts = accounts::Accounts::load(&vars, &mut keys);
         Ok(Self {
             bind: vars.get("BIND").unwrap_or_else(|| "127.0.0.1:3456".into()),
@@ -139,12 +142,13 @@ impl Config {
                 .unwrap_or_else(|| "mothership".into()),
             accounts,
             agent_env: vars.resolve_keys(&keys),
-            sandbox: sandbox_paths(&vars, &user_home)?,
+            sandbox: sandbox::paths(&vars, &user_home)?,
             linear: LinearConfig::from_vars(&vars, seed_tokens)?,
             zulip,
             github,
             github_app: GitHubAppConfig::from_vars(&vars),
             gerrit,
+            gerrit_proxy: None,
             worktrees_dir: vars
                 .get("WORKTREES_DIR")
                 .map_or_else(|| home.join("worktrees"), PathBuf::from),
@@ -228,24 +232,6 @@ fn user_home() -> Result<PathBuf> {
 
 fn home_of(user_home: &Path) -> PathBuf {
     std::env::var("MOTHERSHIP_HOME").map_or_else(|_| user_home.join(".mothership"), PathBuf::from)
-}
-
-/// `SANDBOX_READ`, `SANDBOX_WRITE` and `SANDBOX_SKIP_DENY`, and the credentials directory to
-/// hide; each session adds its own directory under the progress directory (see
-/// [`Config::session_dir`]).
-fn sandbox_paths(vars: &Vars, user_home: &Path) -> Result<sandbox::Paths> {
-    type Parse = fn(&str, Option<&str>, &Path) -> Result<Vec<PathBuf>>;
-    let setting = |key: &str, parse: Parse| parse(key, vars.get(key).as_deref(), user_home);
-    Ok(sandbox::Paths {
-        read: setting("SANDBOX_READ", parse_paths)?,
-        write: setting("SANDBOX_WRITE", parse_paths)?,
-        skip_deny: setting("SANDBOX_SKIP_DENY", parse_home_entries)?,
-        hidden: vars
-            .credentials_dir()
-            .map(Path::to_path_buf)
-            .into_iter()
-            .collect(),
-    })
 }
 
 fn seconds(vars: &Vars, name: &str, default: u64) -> Result<Duration> {

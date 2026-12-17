@@ -118,8 +118,7 @@ impl GitHubAppConfig {
 pub struct GerritConfig {
     /// `GERRIT_URL` without trailing slashes, such as `https://gerrit.example.com`.
     pub url: String,
-    /// The agent's Gerrit account and its HTTP password, for mothership's REST calls and handed
-    /// to agents for `git push` and `gerrit-reply`.
+    /// The agent's Gerrit account and its HTTP password, used only by mothership.
     pub username: String,
     pub http_password: String,
     /// `GERRIT_WEBHOOK_TOKEN`: the bearer token `POST /gerrit-webhook` takes; unset, review
@@ -139,6 +138,7 @@ impl GerritConfig {
         let Some(url) = vars.get("GERRIT_URL") else {
             return Ok(None);
         };
+        validate_gerrit_url(&url)?;
         let username = vars.require("GERRIT_USERNAME")?;
         let webhook_token = vars.get("GERRIT_WEBHOOK_TOKEN");
         let trusted_emails = vars.list("GERRIT_TRUSTED_EMAILS");
@@ -153,12 +153,26 @@ impl GerritConfig {
         Ok(Some(Self {
             url: url.trim_end_matches('/').to_string(),
             username,
-            http_password: vars.require("GERRIT_HTTP_PASSWORD")?,
+            http_password: vars.require(super::git_credentials::PASSWORD)?,
             webhook_token,
             trusted_emails,
             mention,
         }))
     }
+}
+
+/// The base URL goes into every agent environment, so it cannot contain credentials.
+fn validate_gerrit_url(url: &str) -> Result<()> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid GERRIT_URL"))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        bail!("GERRIT_URL must be an HTTP(S) base URL without credentials, query or fragment");
+    }
+    Ok(())
 }
 
 /// A mention setting as the name it addresses: without spaces around it or a leading `@`.
@@ -186,7 +200,20 @@ fn linear_api_url(setting: Option<String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{linear_api_url, trusts};
+    use super::{linear_api_url, trusts, validate_gerrit_url};
+
+    #[test]
+    fn gerrit_url_is_a_public_base_url() {
+        assert!(validate_gerrit_url("https://g.example/r/").is_ok());
+        for url in [
+            "ssh://g.example",
+            "https://bot:pw@g.example",
+            "https://g.example/?key=x",
+            "https://g.example/#secret",
+        ] {
+            assert!(validate_gerrit_url(url).is_err());
+        }
+    }
 
     #[test]
     fn an_empty_list_trusts_anyone_and_a_list_only_its_names() {

@@ -69,32 +69,30 @@ git -C "$wt" commit -qm two
 expect "commit on a branch with no upstream" block "$wt"
 
 # Gerrit: a fake curl answers the change query from $tmp/gerrit-commits, once it got the
-# account's credentials on stdin, escaped for curl's config syntax, and a query that leaves
-# abandoned changes out.
+# turn token on stdin and a request for a single commit.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
-[[ $(cat) == 'user = "acme-bot:p\"w"' ]] || exit 22
+[[ $(cat) == 'Authorization: Bearer token' ]] || exit 22
 url=${*: -1}
-[[ $url == *'+-is:abandoned' ]] || exit 22
-sha=${url##*commit:}
-sha=${sha%%+*}
+[[ $url == http://127.0.0.1:9001/commit/* ]] || exit 22
+sha=${url##*/}
 printf ")]}'\n"
 if grep -qx "$sha" "$GERRIT_COMMITS" 2>/dev/null; then echo '[{"_number":12}]'; else echo '[]'; fi
 FAKE
 chmod +x "$tmp/bin/curl"
 saved_path=$PATH
-export PATH="$tmp/bin:$PATH" GERRIT_URL=https://gerrit.test GERRIT_USERNAME=acme-bot
-export GERRIT_HTTP_PASSWORD='p"w' GERRIT_COMMITS="$tmp/gerrit-commits"
+export PATH="$tmp/bin:$PATH" GERRIT_URL=https://gerrit.test MOTHERSHIP_GERRIT_PROXY=http://127.0.0.1:9001
+export MOTHERSHIP_GERRIT_TOKEN=token GERRIT_COMMITS="$tmp/gerrit-commits"
 expect "commit Gerrit does not have" block "$wt"
 git -C "$wt" rev-parse HEAD >"$GERRIT_COMMITS"
 expect "commit pushed for review on Gerrit" allow "$wt"
 git -C "$wt" commit -q --amend -m "two, amended"
 expect "amended commit not pushed again" block "$wt"
-export GERRIT_HTTP_PASSWORD=wrong
+export MOTHERSHIP_GERRIT_TOKEN=wrong
 git -C "$wt" rev-parse HEAD >"$GERRIT_COMMITS"
 expect "Gerrit refusing the query" block "$wt"
-unset GERRIT_URL GERRIT_USERNAME GERRIT_HTTP_PASSWORD GERRIT_COMMITS
+unset GERRIT_URL MOTHERSHIP_GERRIT_PROXY MOTHERSHIP_GERRIT_TOKEN GERRIT_COMMITS
 export PATH=$saved_path
 
 git -C "$wt" push -q origin feature

@@ -12,6 +12,7 @@ pub fn kill(root: u32) {
     let mut next = 0;
     while let Some(pid) = tree.get(next).cloned() {
         let out = std::process::Command::new("sh")
+            .env_remove("GERRIT_HTTP_PASSWORD")
             .args(["-c", FREEZE_LIST_KILL, "sh", &pid])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
