@@ -75,12 +75,12 @@ impl Host {
             format!("{report}\n")
         });
         let tail = process::tail(&output, 20);
-        let tail = format!("{tail}\n\n{log_note}");
         if status.success() {
-            Ok(Value::String(format!("{report}{tail}")))
+            let note = run::success_note(op, &tail);
+            Ok(Value::String(format!("{report}{note}{tail}\n\n{log_note}")))
         } else {
             Err(format!(
-                "{report}`git {}` exited ({status}):\n{tail}",
+                "{report}`git {}` exited ({status}):\n{tail}\n\n{log_note}",
                 op.name()
             ))
         }

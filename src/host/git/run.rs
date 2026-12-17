@@ -119,6 +119,17 @@ pub(super) fn updated_refs(stderr: &[u8]) -> Option<std::ops::Range<usize>> {
     None
 }
 
+/// Seatbelt denies the child Git starts to copy notes at the end of a rebase.
+/// Progress may precede the diagnostic on the same line after a carriage return.
+pub(super) fn success_note(op: &Op, tail: &str) -> &'static str {
+    const DENIED: &str = "error: cannot fork() for notes: Operation not permitted";
+    if matches!(op, Op::Rebase { .. }) && tail.split(['\r', '\n']).any(|line| line == DENIED) {
+        "Rebase succeeded. The sandbox blocked Git from copying notes to the rewritten commits.\n\n"
+    } else {
+        ""
+    }
+}
+
 /// `argv` from [`crate::host::confinement`] with the workspace's `.claude` writable as well, but for
 /// [`KEEP`]; on macOS, with no process started either.
 pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
@@ -158,6 +169,27 @@ pub(super) fn reopen(sandbox: &str, argv: &mut Vec<String>, cwd: &Path) {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn explains_only_the_notes_error_on_successful_rebases() {
+        let tail = "Rebasing (2/2)\rerror: cannot fork() for notes: Operation not permitted\n";
+        for update_refs in [false, true] {
+            let op = Op::Rebase {
+                base: None,
+                update_refs,
+            };
+            assert!(success_note(&op, tail).starts_with("Rebase succeeded."));
+            assert_eq!(
+                success_note(
+                    &op,
+                    "error: cannot fork() for hooks: Operation not permitted"
+                ),
+                ""
+            );
+            assert_eq!(success_note(&op, "Successfully rebased."), "");
+        }
+        assert_eq!(success_note(&Op::Reset {}, tail), "");
+    }
 
     #[test]
     fn finds_the_entire_update_report_before_truncation() {
