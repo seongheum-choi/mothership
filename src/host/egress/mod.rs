@@ -3,8 +3,8 @@
 //! [`crate::config::sandbox::network_restricted`]) can reach no host directly, only this proxy,
 //! which mothership runs in-process and which refuses every host not on the list.
 //!
-//! On macOS the run's Seatbelt profile lets it connect only to localhost, which the proxy's TCP
-//! port is on, and not to mothership's own `BIND` port there.
+//! On macOS the run's Seatbelt profile lets it connect only to localhost, where the proxy's TCP
+//! port is, and so to every local service, mothership's `BIND` port among them.
 //! On Linux the run gets a network namespace of its own with nothing but its loopback; the
 //! [`bridge`] in that namespace hands each connection to its loopback port on to the proxy's
 //! Unix socket.
@@ -25,21 +25,11 @@ use std::path::PathBuf;
 /// process listens.
 const BRIDGE_PORT: u16 = 3128;
 
-/// What a restricted run's Seatbelt profile adds: no connection but to localhost, where the
-/// proxy and the servers the run starts itself listen, and there not to mothership's `bind`
-/// port. Seatbelt's later rule wins, so the deny comes last.
-fn seatbelt(bind: u16) -> String {
-    format!(
-        "(deny network-outbound (remote ip \"*:*\"))\n\
-         (allow network-outbound (remote ip \"localhost:*\"))\n\
-         (deny network-outbound (remote ip \"localhost:{bind}\"))\n"
-    )
-}
-
-/// The port of `BIND` (`127.0.0.1:3456`, `[::]:3456`, `localhost:3456`).
-fn port_of(bind: &str) -> Option<u16> {
-    bind.rsplit_once(':')?.1.parse().ok()
-}
+/// What a restricted run's Seatbelt profile adds: no connection but to localhost. It cannot
+/// leave out `BIND`'s port: on macOS 27, a deny of one localhost port after these denies them
+/// all, and every other form tried either denies them all or none.
+const SEATBELT: &str = "(deny network-outbound (remote ip \"*:*\"))\n\
+                        (allow network-outbound (remote ip \"localhost:*\"))\n";
 
 /// The running proxy, and where restricted runs reach it.
 pub struct Egress {
@@ -50,8 +40,8 @@ pub struct Egress {
 }
 
 enum At {
-    /// Seatbelt: a TCP port on localhost, and mothership's `BIND` port, which runs may not reach.
-    Tcp { port: u16, bind: u16 },
+    /// Seatbelt: a TCP port on localhost.
+    Tcp(u16),
     /// bubblewrap: the proxy's Unix socket, and the binary whose [`bridge`] reaches it.
     Unix { socket: PathBuf, exe: PathBuf },
 }
@@ -70,12 +60,7 @@ impl Egress {
                     Ok(At::Unix { socket, exe })
                 })
             } else {
-                port_of(&cfg.bind)
-                    .ok_or_else(|| std::io::Error::other(format!("no port in BIND {}", cfg.bind)))
-                    .and_then(|bind| {
-                        let port = proxy::listen_tcp(state.clone(), proxy::MAX_CONNECTIONS)?;
-                        Ok(At::Tcp { port, bind })
-                    })
+                proxy::listen_tcp(state.clone(), proxy::MAX_CONNECTIONS).map(At::Tcp)
             };
             started
                 .inspect_err(|e| tracing::error!("the egress proxy did not start: {e}"))
@@ -104,7 +89,7 @@ impl Egress {
 
     /// `argv` (a run's command line before the program under `sandbox`, from
     /// [`super::confinement`]) with no way out but the proxy when `settings` are restricted:
-    /// Seatbelt's profile, `argv[2]`, gets [`seatbelt`]; bubblewrap runs inside another
+    /// Seatbelt's profile, `argv[2]`, gets [`SEATBELT`]; bubblewrap runs inside another
     /// bubblewrap that has a network namespace of its own and the [`bridge`] in it, outside the
     /// inner one's seccomp filter, which refuses the bridge's Unix socket, and its PID namespace,
     /// so the run cannot reach the bridge.
@@ -123,11 +108,11 @@ impl Egress {
                  is not running",
                 crate::config::sandbox::allowed_domains(&self.state).display()
             )),
-            Some(At::Tcp { bind, .. }) => {
+            Some(At::Tcp(_)) => {
                 let mut argv = argv;
                 argv.get_mut(2)
                     .ok_or("no Seatbelt profile")?
-                    .push_str(&seatbelt(*bind));
+                    .push_str(SEATBELT);
                 Ok(argv)
             }
             Some(At::Unix { socket, exe }) => {
@@ -159,7 +144,7 @@ impl Egress {
     pub(super) fn env(&self, settings: &Value) -> Vec<(String, String)> {
         let port = match self.at {
             _ if !network_restricted(settings) => return Vec::new(),
-            Some(At::Tcp { port, .. }) => port,
+            Some(At::Tcp(port)) => port,
             Some(At::Unix { .. }) => BRIDGE_PORT,
             None => return Vec::new(),
         };
@@ -214,14 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_port_of_bind() {
-        assert_eq!(port_of("127.0.0.1:3456"), Some(3456));
-        assert_eq!(port_of("[::]:8080"), Some(8080));
-        assert_eq!(port_of("localhost:3456"), Some(3456));
-        assert_eq!(port_of("localhost"), None);
-    }
-
-    #[test]
     fn sends_a_restricted_run_through_the_proxy() {
         let strict = json!({"sandbox": {"network": {"strictAllowlist": true}}});
         assert!(
@@ -230,26 +207,16 @@ mod tests {
                 .is_err()
         );
 
+        let tcp = egress(At::Tcp(4000));
         let argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)\n"].map(String::from);
-        let profile = |bind| {
-            egress(At::Tcp { port: 4000, bind })
-                .confine("/usr/bin/sandbox-exec", &strict, argv.to_vec())
-                .unwrap()
-                .remove(2)
-        };
+        let made = tcp
+            .confine("/usr/bin/sandbox-exec", &strict, argv.to_vec())
+            .unwrap();
         assert_eq!(
-            profile(3456),
+            made[2],
             "(version 1)\n(deny network-outbound (remote ip \"*:*\"))\n\
-             (allow network-outbound (remote ip \"localhost:*\"))\n\
-             (deny network-outbound (remote ip \"localhost:3456\"))\n"
+             (allow network-outbound (remote ip \"localhost:*\"))\n"
         );
-        assert!(
-            profile(8080).ends_with("(deny network-outbound (remote ip \"localhost:8080\"))\n")
-        );
-        let tcp = egress(At::Tcp {
-            port: 4000,
-            bind: 3456,
-        });
         let env = tcp.env(&strict);
         assert!(env.contains(&("https_proxy".into(), "http://127.0.0.1:4000".into())));
         assert!(env.contains(&("NO_PROXY".into(), "localhost,127.0.0.1,::1".into())));
