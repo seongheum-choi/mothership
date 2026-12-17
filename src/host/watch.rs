@@ -83,7 +83,7 @@ impl Host {
                         .await
                 }
                 Request::Sandbox(run) => self.sandbox(id, run).await,
-                Request::Git(op) => self.git(&dir.0, *op, &files::log(&self.runs, id)).await,
+                Request::Git(op) => self.git(&dir.0, op, &files::log(&self.runs, id)).await,
             },
             Err(e) => Err(format!("cannot make a directory for the run: {e}")),
         };

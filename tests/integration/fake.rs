@@ -23,7 +23,7 @@ pub const PROGRESS_LINE: &str = "Phase 1 of 2";
 pub const HOST_RUN: &str = "[host-run]";
 /// Like [`HOST_RUN`], for the repository command named `setup`.
 pub const HOST_COMMAND: &str = "[host-command]";
-/// Like [`HOST_RUN`], for a `git` rebase.
+/// Like [`HOST_RUN`], followed by a JSON git request.
 pub const HOST_GIT: &str = "[host-git]";
 
 /// A prompt containing this starts a background task, the way an `Agent` or background `Bash`
@@ -146,8 +146,9 @@ pub fn claude() -> ExitCode {
         let result = if text.contains(BACKGROUND) || text.contains(BACKGROUND_HANG) {
             background(&mut out, pid, text.contains(BACKGROUND));
             "Started in the background.".to_string()
-        } else if text.contains(HOST_GIT) {
-            host_run(&json!({"kind": "git", "op": "rebase"}))
+        } else if let Some((_, request)) = text.split_once(HOST_GIT) {
+            let line = request.lines().next().unwrap_or_default();
+            host_run(&serde_json::from_str(line).unwrap_or_default())
         } else if text.contains(HOST_COMMAND) {
             host_run(&json!({"kind": "command", "name": "setup"}))
         } else if text.contains(HOST_RUN) {
@@ -301,15 +302,20 @@ fn probe(target: &str) -> String {
 /// Asks mothership for `request` and waits for the answer file.
 fn host_run(request: &Value) -> String {
     let runs = std::path::PathBuf::from(std::env::var("MOTHERSHIP_RUNS").unwrap_or_default());
-    let tmp = runs.join("r1.tmp");
+    let id = if request["kind"] == "git" {
+        format!("git-{}", std::process::id())
+    } else {
+        "r1".into()
+    };
+    let tmp = runs.join(format!("{id}.tmp"));
     if std::fs::write(&tmp, request.to_string())
-        .and_then(|()| std::fs::rename(&tmp, runs.join("r1.json")))
+        .and_then(|()| std::fs::rename(&tmp, runs.join(format!("{id}.json"))))
         .is_err()
     {
         return format!("cannot ask in {}", runs.display());
     }
     for _ in 0..1000 {
-        if let Ok(answer) = std::fs::read_to_string(runs.join("r1.out.json")) {
+        if let Ok(answer) = std::fs::read_to_string(runs.join(format!("{id}.out.json"))) {
             return format!("Host: {answer}");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));

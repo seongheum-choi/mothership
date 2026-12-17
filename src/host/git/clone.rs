@@ -94,11 +94,13 @@ pub(super) fn current_branch(cwd: &Path) -> Result<String, String> {
 }
 
 /// Letters, digits and `-_./`, as git allows them in a branch, and nothing a refspec reads.
-fn branch_name(b: &str) -> bool {
+pub(super) fn branch_name(b: &str) -> bool {
     !b.is_empty()
         && b.len() <= 200
         && !b.starts_with(['-', '.', '/'])
         && !b.ends_with(['.', '/'])
+        && b != "HEAD"
+        && !b.split('/').any(|part| part.as_bytes().ends_with(b".lock"))
         && !b.contains("..")
         && !b.contains("//")
         && !b.contains("/.")
@@ -116,7 +118,7 @@ mod tests {
         }
         for bad in [
             "", "-x", ".x", "/x", "x/", "x.", "a..b", "a//b", "a/.b", "a:b", "+a", "a b", "a*",
-            "a^", "a~1", "a@{0}",
+            "a^", "a~1", "a@{0}", "HEAD", "x.lock/y",
         ] {
             assert!(!branch_name(bad), "{bad}");
         }

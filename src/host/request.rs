@@ -12,7 +12,7 @@ pub enum Request {
     Command(String),
     /// A command in a disposable container: see [`super::sandbox`].
     Sandbox(super::sandbox::SandboxRun),
-    /// A rebase or reset that may change `.claude/`: see [`super::git`].
+    /// A branch operation that may change `.claude/`: see [`super::git`].
     Git(super::git::Op),
 }
 

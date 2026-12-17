@@ -1,11 +1,11 @@
-//! The `git` request: the rebase and the reset that move `.claude/` between versions the
+//! The `git` request: the operations that move `.claude/` between versions the
 //! default branch vouches for, which the agent's sandbox and every other run refuse to write.
 //!
 //! What lands in `.claude/` runs unconfined in the next Claude Code turn (its settings and
 //! hooks), so it may come only from the default branch as `origin` serves it now:
 //! - `origin` is read into a repository of mothership's own ([`Upstream`]), never through the
 //!   clone, whose refs and objects the session can write;
-//! - a reset is refused unless the pushed branch's `.claude` is the default branch's, or the
+//! - a target is refused unless the pushed branch's `.claude` is the default branch's, or the
 //!   workspace's as it is, so it can neither bring changes in nor roll a guard back; a rebase is
 //!   refused when any commit it replays touches `.claude`;
 //! - only a second, purely local run may write `.claude` (see [`run`]);
@@ -16,12 +16,14 @@
 mod claude_dir;
 mod clone;
 mod mise;
+mod op;
 mod rebuild;
 mod run;
 mod state;
 mod upstream;
 
 pub use mise::MiseInstall;
+pub use op::{Op, parse, prompt};
 pub use state::{GitRuns, broken_marker, refuse_broken};
 
 use super::{Host, process};
@@ -32,72 +34,27 @@ use std::{
 };
 use upstream::Upstream;
 
-#[derive(Debug, PartialEq, Clone, Copy)]
-pub enum Op {
-    /// Rebase the current branch onto `origin`'s default branch.
-    Rebase,
-    /// `git reset --hard` to `origin`'s copy of the current branch.
-    Reset,
-}
-
-impl Op {
-    pub fn name(self) -> &'static str {
-        match self {
-            Op::Rebase => "rebase",
-            Op::Reset => "reset",
-        }
-    }
-}
-
-/// `{"kind": "git", "op": "rebase" | "reset"}`.
-pub fn parse(value: &Value) -> Result<Op, String> {
-    match value["op"].as_str() {
-        Some("rebase") => Ok(Op::Rebase),
-        Some("reset") => Ok(Op::Reset),
-        _ => Err("`op` must be \"rebase\" or \"reset\"".into()),
-    }
-}
-
-/// What the session's system prompt says about `git` requests.
-pub fn prompt(base: &str) -> String {
-    format!(
-        "Your Bash sandbox cannot write `.claude/`'s settings, hooks, skills, commands or agents, so `git rebase` and `git reset --hard` stop \
-         halfway when the two sides differ there. Ask mothership for them instead: write \
-         `{{\"kind\": \"git\", \"op\": \"rebase\"}}` (rebase the current branch onto \
-         `origin/{base}`, fetched first) or `{{\"kind\": \"git\", \"op\": \"reset\"}}` (`git \
-         reset --hard` to `origin/<current branch>`, fetched first) to a file in \
-         `$MOTHERSHIP_RUNS` under a temporary name, rename it to `<id>.json`, and wait for \
-         `<id>.out.json` there. A rebase is refused when a commit on the branch touches \
-         `.claude/`, a reset unless `origin/<current branch>` has the `.claude/` of \
-         `origin/{base}` or of the worktree now; a person must do those. A rebase that stops on \
-         a conflict answers with an error: resolve it in Bash and `git rebase --continue` as \
-         usual.\n\n"
-    )
-}
-
 /// What a request acts on, read from `origin` before anything runs.
 struct Plan {
     clone_git: PathBuf,
-    /// The branch the first run fetches: the default one for a rebase, the current for a reset.
     branch: String,
-    base: String,
     target: String,
     /// The `.claude` the target has.
     files: rebuild::Files,
 }
 
 impl Host {
-    pub(super) async fn git(&self, dir: &Path, op: Op, log: &Path) -> Result<Value, String> {
+    pub(super) async fn git(&self, dir: &Path, op: &Op, log: &Path) -> Result<Value, String> {
         self.git.begin();
         refuse_broken(&self.git.marker).inspect_err(|_| self.git.broken.notify_one())?;
         let plan = self.plan(op).await?;
         let args = [
             "-c".into(),
-            run::prepare(op == Op::Rebase),
+            run::prepare(op),
             "git".into(),
             plan.clone_git.display().to_string(),
             plan.branch.clone(),
-            plan.base.clone(),
+            plan.target.clone(),
         ];
         let profile = self.profile(&self.settings, dir, None)?;
         let first = (self.confined(profile, dir, "/bin/sh", &args, None)).await?;
@@ -119,7 +76,7 @@ impl Host {
         }
     }
 
-    async fn plan(&self, op: Op) -> Result<Plan, String> {
+    async fn plan(&self, op: &Op) -> Result<Plan, String> {
         let repo = (self.git.repo.as_ref())
             .ok_or("this session's workspace is not a worktree of a git repository")?;
         let clone_git = repo.clone.join(".git");
@@ -130,14 +87,17 @@ impl Host {
             mise.start();
         }
         let (base_id, base_files) = up.claude(&base).await?;
-        let (branch, target, files, same) = match op {
-            Op::Rebase => (repo.base.clone(), base.clone(), base_files, true),
-            Op::Reset => {
-                let branch = clone::current_branch(&self.cwd)?;
-                let target = up.fetch(&branch).await?;
-                let (id, files) = up.claude(&target).await?;
-                (branch, target, files, id == base_id)
-            }
+        let branch = match op {
+            Op::Rebase { base, .. } => base.as_ref().unwrap_or(&repo.base).clone(),
+            Op::Reset => clone::current_branch(&self.cwd)?,
+            Op::Switch { branch } => branch.clone(),
+        };
+        let (target, files, same) = if branch == repo.base {
+            (base, base_files, true)
+        } else {
+            let target = up.fetch(&branch).await?;
+            let (id, files) = up.claude(&target).await?;
+            (target, files, id == base_id)
         };
         let keep = claude_dir::KEEP.iter();
         if let Some(name) = keep
@@ -158,21 +118,20 @@ impl Host {
         if !same && !claude_dir::holds(&before, &files) {
             return Err(format!(
                 "refused: `origin/{branch}` has a `.claude/` other than `origin/{}`'s and the \
-                 worktree's; a person must reset this worktree",
+                 worktree's; a person must do this",
                 repo.base
             ));
         }
         Ok(Plan {
             clone_git,
             branch,
-            base,
             target,
             files,
         })
     }
 
     /// The second run, the only one that may write `.claude`; its output goes on `output`.
-    async fn local(&self, op: Op, plan: Plan, output: &mut Vec<u8>) -> Result<ExitStatus, String> {
+    async fn local(&self, op: &Op, plan: Plan, output: &mut Vec<u8>) -> Result<ExitStatus, String> {
         let git = clone::real_git(&self.env).await?;
         let committer = clone::committer(&self.env, &plan.clone_git).await;
         let claude = self.cwd.join(".claude");
@@ -182,7 +141,11 @@ impl Host {
         let dir = process::RunDir::create(&self.run_root).map_err(|e| e.to_string())?;
         let target = plan.target.as_str();
         let op_args: &[&str] = match op {
-            Op::Rebase => &["rebase", target],
+            Op::Rebase {
+                update_refs: true, ..
+            } => &["rebase", "--update-refs", target],
+            Op::Rebase { .. } => &["rebase", target],
+            Op::Switch { branch } => &["switch", "--no-guess", "--", branch],
             Op::Reset => &["reset", "--hard", target],
         };
         let tmp = dir.0.join("tmp");
@@ -212,19 +175,5 @@ impl Host {
             ));
         }
         Ok(out.status)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_an_op() {
-        let op = |v: Value| parse(&v);
-        assert_eq!(op(serde_json::json!({"op": "rebase"})), Ok(Op::Rebase));
-        assert_eq!(op(serde_json::json!({"op": "reset"})), Ok(Op::Reset));
-        assert!(op(serde_json::json!({"op": "push"})).is_err());
-        assert!(op(serde_json::json!({})).is_err());
     }
 }
