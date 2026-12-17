@@ -44,7 +44,7 @@ pub fn parse(text: &str, sandbox: &Result<Limits, String>) -> Result<Request, St
             })?;
             super::sandbox::parse(&value, ceiling).map(Request::Sandbox)
         }
-        Some("git") => super::git::parse(&value).map(Request::Git),
+        Some("git") => super::git::parse(value).map(Request::Git),
         _ => Err("`kind` must be \"codex\", \"command\", \"sandbox\" or \"git\"".into()),
     }
 }
