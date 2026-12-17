@@ -267,6 +267,7 @@ async fn claude_usage_limit_tries_another_account_first(ctx: Ctx) -> Result<()> 
     h.mock.add_issue(&issue);
     ensure!(h.linear(created("s51", &issue, "original")).await? == 200);
     h.activity("s51", "response", 1).await?;
+    h.logged("new session, account #1").await?;
     let calls = h.calls("claude");
     ensure!(calls.len() == 2 && calls[0]["account"] == 1 && calls[1]["account"] == 2);
     ensure!(
@@ -293,6 +294,8 @@ async fn claude_usage_limit_tries_another_account_first(ctx: Ctx) -> Result<()> 
     ensure!(h.linear(prompted("s51", &issue, "next")).await? == 200);
     h.activity("s51", "response", 2).await?;
     ensure!(h.calls("claude").len() == 3 && h.calls("claude")[2]["account"] == 2);
+    h.logged(&format!("resuming fake-{}, account #2", calls[1]["pid"]))
+        .await?;
     let codex = h.calls("codex");
     ensure!(codex.len() == 1 && codex[0]["prompt"] == "next");
     ensure!(

@@ -14,7 +14,7 @@ impl Tunnel {
     fn command(&self) -> Command {
         match self {
             Self::Cloudflare { bin, token } => {
-                let mut cmd = Command::new(bin);
+                let mut cmd = Command::from(crate::config::accounts::host_command(bin));
                 cmd.args(["tunnel", "--no-autoupdate", "run"])
                     .env("TUNNEL_TOKEN", token); // env, not argv, so it stays out of `ps`
                 cmd

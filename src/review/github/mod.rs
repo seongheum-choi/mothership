@@ -133,7 +133,7 @@ impl GitHub {
         let clone = origins
             .clone_of(repo)
             .with_context(|| format!("no repository has origin {repo}"))?;
-        let out = tokio::process::Command::new("gh")
+        let out = tokio::process::Command::from(crate::config::accounts::host_command("gh"))
             .args(args)
             .current_dir(clone)
             .output()

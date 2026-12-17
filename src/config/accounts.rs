@@ -6,6 +6,18 @@ use sha2::{Digest, Sha256};
 const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 const LIST: &str = "CLAUDE_CODE_OAUTH_TOKENS";
 
+/// Only Claude may inherit the service's OAuth credentials.
+pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.env_remove(TOKEN).env_remove(LIST);
+    cmd
+}
+
+/// For git invocations that rebuild the environment after clearing it.
+pub fn host_env() -> impl Iterator<Item = (String, String)> {
+    std::env::vars().filter(|(key, _)| key != TOKEN && key != LIST)
+}
+
 pub struct Accounts {
     tokens: Vec<String>,
 }
@@ -54,6 +66,14 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_commands_remove_both_inherited_credentials() {
+        let cmd = host_command("mise");
+        for name in [TOKEN, LIST] {
+            assert!(cmd.get_envs().any(|(k, v)| k == name && v.is_none()));
+        }
+    }
 
     #[test]
     fn limits_follow_tokens_and_only_one_token_is_forwarded() {

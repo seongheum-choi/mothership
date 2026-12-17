@@ -6,15 +6,49 @@ use std::path::{Path, PathBuf};
 /// Active resets in configuration order, with one entry for the CLI login when no token is set.
 pub struct Limits(pub Vec<Option<u64>>);
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    Claude(usize),
+    Codex,
+    Pinned,
+    Failed,
+}
+
 impl Limits {
+    pub fn select(&self, tried: &[usize], pinned: bool, codex_available: bool) -> Next {
+        if let Some(index) = self.available(tried) {
+            Next::Claude(index)
+        } else if !pinned && codex_available {
+            Next::Codex
+        } else if tried.is_empty() {
+            // With no fallback, give the primary one chance even during a known limit.
+            Next::Claude(0)
+        } else if pinned {
+            Next::Pinned
+        } else {
+            Next::Failed
+        }
+    }
+
     /// Even a refusal without a reset time must not loop back to the same token.
-    pub fn available(&self, tried: &[usize]) -> Option<usize> {
+    fn available(&self, tried: &[usize]) -> Option<usize> {
         (0..self.0.len()).find(|i| self.0[*i].is_none() && !tried.contains(i))
     }
 
     /// The first reset only applies when every entry has a reset. `None` sorts first.
     pub fn until(&self) -> Option<u64> {
         self.0.iter().copied().min().flatten()
+    }
+
+    /// The thought that opens a later turn that runs on Codex while the limit lasts.
+    pub fn still_limited(&self) -> String {
+        let resets_at = self
+            .until()
+            .expect("initial Codex fallback requires every account to be limited");
+        format!(
+            "Claude usage limit until {} → running on Codex",
+            utc(resets_at)
+        )
     }
 
     pub fn status(&self) -> Vec<serde_json::Value> {
@@ -63,11 +97,17 @@ pub fn switched(resets_at: Option<u64>) -> String {
     format!("Claude usage limit reached → switching to Codex{until}")
 }
 
-/// The thought that opens a later turn that runs on Codex while the limit lasts.
-pub fn still_limited(resets_at: u64) -> String {
+pub fn running_on_account(index: usize) -> String {
     format!(
-        "Claude usage limit until {} → running on Codex",
-        utc(resets_at)
+        "Claude usage limit → running on Claude account #{}",
+        index + 1
+    )
+}
+
+pub fn switching_account(index: usize) -> String {
+    format!(
+        "Claude usage limit reached → switching to Claude account #{}",
+        index + 1
     )
 }
 
@@ -94,6 +134,26 @@ fn utc(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_untried_accounts_even_when_a_refusal_had_no_reset() {
+        let limits = Limits(vec![None, Some(100), None]);
+        assert_eq!(limits.select(&[], false, true), Next::Claude(0));
+        assert_eq!(limits.select(&[0], true, true), Next::Claude(2));
+        assert_eq!(limits.select(&[0, 2], false, true), Next::Codex);
+        assert_eq!(limits.select(&[0, 2], false, false), Next::Failed);
+    }
+
+    #[test]
+    fn all_limited_without_a_fallback_tries_the_primary_only_once() {
+        let limits = Limits(vec![Some(200), Some(100)]);
+        assert_eq!(limits.select(&[], false, true), Next::Codex);
+        assert_eq!(limits.select(&[], true, true), Next::Claude(0));
+        assert_eq!(limits.select(&[0], true, true), Next::Pinned);
+        assert_eq!(limits.select(&[], false, false), Next::Claude(0));
+        assert_eq!(limits.select(&[0], false, false), Next::Failed);
+        assert_eq!(limits.select(&[0], true, false), Next::Pinned);
+    }
 
     #[test]
     fn picks_the_first_available_account_once_and_the_earliest_reset() {

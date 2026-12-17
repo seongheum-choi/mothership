@@ -98,7 +98,7 @@ impl MiseInstall {
     async fn install(&self) -> Result<Option<String>, String> {
         let repo = &self.repo;
         // mothership's own environment, never `AGENT_ENV`: this is the operator's install.
-        let env: Vec<_> = (std::env::vars())
+        let env: Vec<_> = crate::config::accounts::host_env()
             .chain(self.git_env.iter().cloned())
             .collect();
         let root = crate::host::run_root(&self.home);
@@ -119,7 +119,7 @@ impl MiseInstall {
             write_private(&dir.join(name), bytes).map_err(io)?;
         }
         let run = RunDir::create(&root).map_err(|e| format!("cannot make its directory: {e}"))?;
-        let mut cmd = Command::new(&self.bin);
+        let mut cmd = Command::from(crate::config::accounts::host_command(&self.bin));
         cmd.arg("install")
             .current_dir(&dir)
             .env("MISE_TRUSTED_CONFIG_PATHS", &dir)

@@ -172,7 +172,7 @@ async fn git(repo: &Path, args: &[&str]) -> Result<String> {
 }
 
 async fn git_with(repo: &Path, args: &[&str], env: &[(String, String)]) -> Result<String> {
-    let out = Command::new("git")
+    let out = Command::from(crate::config::accounts::host_command("git"))
         .arg("-C")
         .arg(repo)
         .args(args)
