@@ -5,7 +5,7 @@
 //! process at all. Whatever git starts would run with `.claude` writable, and on macOS it could
 //! leave the run's process group and outlive the check.
 
-use super::claude_dir::KEEP;
+use super::{Op, claude_dir::KEEP};
 use crate::host::{bwrap, seatbelt};
 use std::path::{Path, PathBuf};
 
@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 /// process. A filter or merge driver the clone's own config defines, other than LFS, is not
 /// known by name and still runs on Linux for a path the branch's attributes give it (on macOS
 /// the second run cannot start it); what it writes in `.claude` is held by the rebuild.
-const SETTINGS: [&str; 10] = [
+const SETTINGS: [&str; 11] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
+    "rebase.updateRefs=false",
     "maintenance.auto=false",
     "gc.auto=0",
     "submodule.recurse=false",
@@ -26,12 +27,12 @@ const SETTINGS: [&str; 10] = [
     "filter.lfs.required=false",
 ];
 
-/// The first run's shell: `$1` the clone's `.git`, `$2` the branch to fetch, `$3` the default
-/// branch's commit; for a rebase, refused when any commit it replays touches `.claude`, in any
+/// The first run's shell: `$1` the clone's `.git`, `$2` the branch to fetch, `$3` its
+/// pinned commit; for a rebase, refused when any commit it replays touches `.claude`, in any
 /// letter case. The refusal is only advisory: it runs with the session's environment on objects
 /// the session can write, so it spares an honest branch a rebuild, and the rebuild after the
 /// second run is what holds `.claude`.
-pub(super) fn prepare(rebase: bool) -> String {
+pub(super) fn prepare(op: &Op) -> String {
     let settings: String = SETTINGS
         .iter()
         .map(|s| [" -c '", s, "'"].concat())
@@ -43,7 +44,21 @@ pub(super) fn prepare(rebase: bool) -> String {
          g() {{ git{settings} \"$@\"; }}\n\
          g fetch --no-tags --no-recurse-submodules origin \"refs/heads/$2\" || exit\n"
     );
-    if rebase {
+    if matches!(op, Op::Switch { .. }) {
+        // Keep local work, including unpushed amendments. Never reset an existing branch.
+        script.push_str(
+            r#"if g show-ref --verify --quiet "refs/heads/$2"; then
+    g diff-tree --quiet -r --no-ext-diff "$3" "refs/heads/$2" -- ':(icase).claude' || {
+        echo 'Refused: local and pushed branches differ under .claude/.'
+        exit 3
+    }
+else
+    g branch --no-track "$2" "$3" || exit
+fi
+"#,
+        );
+    }
+    if matches!(op, Op::Rebase { .. }) {
         script.push_str(
             "fork=$(g merge-base \"$3\" HEAD) || exit\n\
              touched=$(g rev-list --full-history \"$fork..HEAD\" -- ':(icase).claude') || exit\n\

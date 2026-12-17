@@ -153,20 +153,41 @@ async fn host_run_dies_with_the_turn(ctx: Ctx) -> Result<()> {
     exited(codex["pid"].as_u64().unwrap_or_default()).await
 }
 
+fn commit_settings(dir: &Path, text: &str) -> Result<()> {
+    std::fs::create_dir_all(dir.join(".claude"))?;
+    std::fs::write(dir.join(".claude/settings.json"), text)?;
+    git(dir, &["add", "."])?;
+    git(dir, &["commit", "-qm", text])?;
+    Ok(())
+}
+
+async fn check_git_runs(h: &Harness, rebase: &Value) -> Result<()> {
+    // A fetch under the session's own rules, then the local run that alone may write `.claude`.
+    let sandbox = h.calls("sandbox-exec");
+    ensure!(sandbox.len() == 2, "{sandbox:#?}");
+    let first = sandbox[0]["profile"].as_str().unwrap_or_default();
+    ensure!(!first.contains("/.claude\""), "{first}");
+    ensure!(sandbox[1]["program"] == "/usr/bin/env", "{sandbox:#?}");
+    let second = sandbox[1]["profile"].as_str().unwrap_or_default();
+    ensure!(second.ends_with("(deny process-fork)\n"), "{second}");
+    let prompt = format!("{HOST_GIT}{rebase}");
+    let args = argv(&h.prompt_with(&prompt).await?);
+    let system_prompt = flag(&args, "--append-system-prompt")?;
+    ensure!(
+        system_prompt.contains("`{\"kind\": \"git\", \"op\": \"rebase\"}`"),
+        "{system_prompt}"
+    );
+    ensure!(system_prompt.contains("update_refs") && system_prompt.contains("switch"));
+    Ok(())
+}
+
 /// A `git` rebase brings in the `.claude/` the default branch changed, which neither the agent's
 /// sandbox nor any other run may write, and the system prompt says how to ask for one.
 async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
     let h = Harness::start(&ctx, Setup::default()).await?;
     let upstream = h.home.join("upstream");
-    let settings = |dir: &std::path::Path, text: &str| -> Result<()> {
-        std::fs::create_dir_all(dir.join(".claude"))?;
-        std::fs::write(dir.join(".claude/settings.json"), text)?;
-        git(dir, &["add", "."])?;
-        git(dir, &["commit", "-qm", text])?;
-        Ok(())
-    };
     git(&h.home, &["init", "-q", "-b", "main", "upstream"])?;
-    settings(&upstream, "v1")?;
+    commit_settings(&upstream, "v1")?;
     let clone = h.home.join("src/app");
     git(
         &clone,
@@ -184,35 +205,83 @@ async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
     std::fs::write(worktree.join("work.txt"), "work")?;
     git(&worktree, &["add", "work.txt"])?;
     git(&worktree, &["commit", "-qm", "work"])?;
-    settings(&upstream, "v2")?;
-    let prompt = format!("restack {HOST_GIT}");
-    ensure!(h.linear(prompted("s33", &issue, &prompt)).await? == 200);
-    let response = h
-        .activity_within(HOST_RUN_PATIENCE, "s33", "response", 2)
-        .await?;
-    let answer: Value = serde_json::from_str(
-        body(&response)
-            .strip_prefix("Host: ")
-            .context("a host answer")?,
-    )?;
+    commit_settings(&upstream, "v2")?;
+    let request = async |n, args: Value| -> Result<Value> {
+        let prompt = format!("{HOST_GIT}{args}");
+        ensure!(h.linear(prompted("s33", &issue, &prompt)).await? == 200);
+        let response = h
+            .activity_within(HOST_RUN_PATIENCE, "s33", "response", n)
+            .await?;
+        Ok(serde_json::from_str(
+            body(&response)
+                .strip_prefix("Host: ")
+                .context("a host answer")?,
+        )?)
+    };
+    let rebase = json!({"kind":"git","op":"rebase"});
+    let answer = request(2, rebase.clone()).await?;
     ensure!(answer["result"].is_string(), "{answer}");
     ensure!(std::fs::read_to_string(worktree.join(".claude/settings.json"))? == "v2");
     let log = git(&worktree, &["log", "--format=%s"])?;
     ensure!(log == "work\nv2\nv1", "{log}");
-    // A fetch under the session's own rules, then the local run that alone may write `.claude`.
-    let sandbox = h.calls("sandbox-exec");
-    ensure!(sandbox.len() == 2, "{sandbox:#?}");
-    let first = sandbox[0]["profile"].as_str().unwrap_or_default();
-    ensure!(!first.contains("/.claude\""), "{first}");
-    ensure!(sandbox[1]["program"] == "/usr/bin/env", "{sandbox:#?}");
-    let second = sandbox[1]["profile"].as_str().unwrap_or_default();
-    ensure!(second.ends_with("(deny process-fork)\n"), "{second}");
-    let args = argv(&h.prompt_with(&prompt).await?);
-    let system_prompt = flag(&args, "--append-system-prompt")?;
+    check_git_runs(&h, &rebase).await?;
+    git(&upstream, &["branch", "old", "HEAD~1"])?;
+    git(&upstream, &["switch", "-c", "lower"])?;
+    git(&upstream, &["commit", "--allow-empty", "-qm", "lower"])?;
+    git(&upstream, &["switch", "main"])?;
+    for (n, args) in [
+        (3, json!({"kind":"git","op":"switch","branch":"old"})),
+        (4, json!({"kind":"git","op":"rebase","base":"old"})),
+    ] {
+        let answer = request(n, args).await?;
+        ensure!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("refused"),
+            "{answer}"
+        );
+    }
+    let answer = request(5, json!({"kind":"git","op":"rebase","base":"lower"})).await?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(git(&worktree, &["log", "--format=%s"])? == "work\nlower\nv2\nv1");
+    // The pushed layer now has the new default settings. Switching must install them.
+    commit_settings(&upstream, "v3")?;
+    git(&upstream, &["branch", "-f", "lower", "main"])?;
+    git(&upstream, &["switch", "lower"])?;
+    git(&upstream, &["commit", "--allow-empty", "-qm", "lower"])?;
+    git(&upstream, &["switch", "main"])?;
+    let switch = json!({"kind":"git","op":"switch","branch":"lower"});
+    let answer = request(6, switch.clone()).await?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(git(&worktree, &["branch", "--show-current"])? == "lower");
+    ensure!(std::fs::read_to_string(worktree.join(".claude/settings.json"))? == "v3");
+    git(
+        &worktree,
+        &["commit", "--amend", "--allow-empty", "-qm", "amended"],
+    )?;
+    git(&worktree, &["switch", "-c", "upper"])?;
+    git(&worktree, &["commit", "--allow-empty", "-qm", "upper"])?;
+    let answer = request(7, switch).await?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(git(&worktree, &["log", "-1", "--format=%s"])? == "amended");
+    git(&worktree, &["switch", "upper"])?;
+    commit_settings(&upstream, "v4")?;
+    let answer = request(8, json!({"kind":"git","op":"rebase","update_refs":true})).await?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(git(&worktree, &["log", "--format=%s"])? == "upper\namended\nv4\nv3\nv2\nv1");
+    ensure!(git(&worktree, &["rev-parse", "lower"])? == git(&worktree, &["rev-parse", "HEAD^"])?);
+    // A safe pushed branch cannot authorize a local branch with different settings.
+    git(&upstream, &["branch", "other"])?;
+    git(&worktree, &["branch", "other", "HEAD~3"])?;
+    let answer = request(9, json!({"kind":"git","op":"switch","branch":"other"})).await?;
     ensure!(
-        system_prompt.contains("`{\"kind\": \"git\", \"op\": \"rebase\"}`"),
-        "{system_prompt}"
+        answer["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("local and pushed")),
+        "{answer}"
     );
+    ensure!(git(&worktree, &["branch", "--show-current"])? == "upper");
     Ok(())
 }
 
