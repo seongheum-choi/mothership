@@ -25,8 +25,8 @@ use std::time::Duration;
 /// the home directory or the port of the instance that is already running.
 fn main() -> Result<ExitCode> {
     match cli::Command::parse(std::env::args().skip(1)) {
-        Some(cli::Command::Serve) => {
-            let inherited = config::git_credentials::take_password()?;
+        Some(cli::Command::Serve { password_stdin }) => {
+            let inherited = config::git_credentials::take_password(password_stdin)?;
             serve(inherited).map(|()| ExitCode::SUCCESS)
         }
         Some(cli::Command::Session(session)) => cli::session(session),

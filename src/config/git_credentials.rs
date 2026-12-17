@@ -3,18 +3,18 @@
 use std::sync::{Arc, Mutex};
 
 pub const PASSWORD: &str = "GERRIT_HTTP_PASSWORD";
+pub const PASSWORD_STDIN: &str = "--gerrit-password-stdin";
 
 /// Mutating the process environment is unsafe in Rust 2024. Before starting any threads,
 /// exec the service with a clean environment and its inherited password in an anonymous pipe.
 /// The service does not otherwise use stdin. The writer closes before exec.
-pub fn take_password() -> anyhow::Result<Option<String>> {
+pub fn take_password(from_stdin: bool) -> anyhow::Result<Option<String>> {
     use anyhow::Context;
     use std::{
         io::{Read, Write},
         os::unix::process::CommandExt,
     };
 
-    const PIPE: &str = "MOTHERSHIP_GERRIT_PASSWORD_STDIN";
     if let Some(value) = std::env::var_os(PASSWORD) {
         let (reader, mut writer) = std::io::pipe().context("creating the Gerrit password pipe")?;
         // No reader until exec. Fail instead of blocking for an oversized setting.
@@ -27,12 +27,12 @@ pub fn take_password() -> anyhow::Result<Option<String>> {
         let exe = std::env::current_exe().context("locating mothership")?;
         let error = std::process::Command::new(exe)
             .env_remove(PASSWORD)
-            .env(PIPE, "1")
+            .arg(PASSWORD_STDIN)
             .stdin(reader)
             .exec();
         return Err(error).context("restarting without the inherited Gerrit password");
     }
-    if std::env::var_os(PIPE).is_none() {
+    if !from_stdin {
         return Ok(None);
     }
     let mut password = String::new();
