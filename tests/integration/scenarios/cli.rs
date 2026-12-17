@@ -1,5 +1,5 @@
 //! `mothership session status` and `reply`: the CLI asks the running instance through its
-//! control socket, which reads Linear and posts replies in the session's thread.
+//! control socket, which reads Linear and continues existing sessions.
 
 use crate::{
     harness::{Ctx, Harness, Setup, Skipped},
@@ -12,6 +12,7 @@ use std::process::Output;
 pub const ALL: &[(&str, Scenario)] = scenarios![
     cli_status_reads_every_activity_page,
     cli_reply_threads_under_the_root_comment,
+    cli_reply_continues_delegation_without_a_thread,
     cli_refusals_write_nothing,
     cli_help_leaves_the_running_instance_alone,
 ];
@@ -112,6 +113,11 @@ async fn cli_status_reads_every_activity_page(ctx: Ctx) -> Result<()> {
     ensure!(text.contains("linear: awaitingInput"), "{text}");
     ensure!(text.contains("mothership: idle\n"), "{text}");
     ensure!(text.contains("not a session of this instance"), "{text}");
+    ensure!(text.contains("reply: under comment root-1"), "{text}");
+    ensure!(
+        text.contains("reply: unavailable on this instance"),
+        "{text}"
+    );
     // Newest first.
     ensure!(text.find("session s1") < text.find("session s0"), "{text}");
     Ok(())
@@ -179,9 +185,61 @@ async fn cli_reply_threads_under_the_root_comment(ctx: Ctx) -> Result<()> {
     Ok(())
 }
 
-/// An empty reply, an issue without a session of this instance and a session without a root
-/// comment are refused with a non-zero exit, and nothing reaches Linear. With no instance, the
-/// CLI says so.
+/// A delegation without a thread stays in its session even when an older thread exists.
+async fn cli_reply_continues_delegation_without_a_thread(ctx: Ctx) -> Result<()> {
+    let setup = Setup {
+        state: Some(known(&[("old", 1)])),
+        ..Setup::default()
+    };
+    let h = start(&ctx, setup).await?;
+    let issue = issue(1, "Fix the thing.");
+    h.mock.add_issue(&issue);
+    let mut event = created("s1", &issue, "<issue>SH-1</issue>");
+    event["agentSession"]["comment"] = Value::Null;
+    ensure!(h.linear(event).await? == 200);
+    h.activity("s1", "response", 1).await?;
+    let sessions = [
+        agent_session("old", "2026-11-24T08:00:00.000Z", Some("root")),
+        agent_session("s1", "2026-11-24T09:00:00.000Z", None),
+    ];
+    h.mock.add_issue(&with_sessions(issue, &sessions));
+    let before = h.activities("s1");
+    let status = h.cli(&["session", "status", "SH-1"], "").await?;
+    ensure!(status.status.success(), "{}", err(&status));
+    ensure!(out(&status).contains("reply: as a session activity"));
+    ensure!(out(&status).contains("reply: targets a newer session"));
+    let dry = h
+        .cli(&["session", "reply", "--dry-run", "SH-1"], "carry on")
+        .await?;
+    ensure!(dry.status.success(), "{}", err(&dry));
+    ensure!(out(&dry).contains("session s1 on SH-1, as a session activity"));
+    ensure!(h.activities("s1") == before);
+    ensure!(h.prompts_with("carry on").is_empty());
+
+    h.mock.write(|r| r.reject_activities = true);
+    let failed = h.cli(&["session", "reply", "SH-1"], "reject this").await?;
+    ensure!(!failed.status.success());
+    ensure!(err(&failed).contains("could not record the reply in session s1"));
+    h.mock.write(|r| r.reject_activities = false);
+
+    let reply = h.cli(&["session", "reply", "SH-1"], "carry on").await?;
+    ensure!(reply.status.success(), "{}", err(&reply));
+    let response = h.activity("s1", "response", 2).await?;
+    ensure!(body(&response) == "Done: carry on", "{response}");
+    ensure!(h.prompts_with("carry on").len() == 1);
+    ensure!(h.prompts_with("reject this").is_empty());
+    ensure!(
+        h.mock
+            .read(|r| r.comments.is_empty() && r.opened_sessions.is_empty())
+    );
+    ensure!(
+        h.activities("s1")
+            .contains(&json!({"type":"thought","body":"CLI reply\n\ncarry on"}))
+    );
+    Ok(())
+}
+
+/// An empty reply and an issue without a session of this instance are refused.
 async fn cli_refusals_write_nothing(ctx: Ctx) -> Result<()> {
     let setup = Setup {
         state: Some(known(&[("s3", 3)])),
@@ -197,16 +255,6 @@ async fn cli_refusals_write_nothing(ctx: Ctx) -> Result<()> {
             &["session", "reply", "SH-2"][..],
             "go",
             "SH-2 has no agent session of this instance",
-        ),
-        (
-            &["session", "reply", "SH-3"],
-            "go",
-            "session s3 has no root comment",
-        ),
-        (
-            &["session", "reply", "--dry-run", "SH-3"],
-            "go",
-            "no root comment",
         ),
         (&["session", "reply", "SH-3"], " \n", "the reply is empty"),
         (

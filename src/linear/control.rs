@@ -1,8 +1,8 @@
 //! What `mothership session` asks of the Linear surface: each agent session of an issue with
-//! its turn and last report, and a follow-up posted in the newest session's thread that runs as
+//! its turn and last report, and a follow-up posted to the newest session that runs as
 //! the session's next turn.
 
-use super::{Linear, api::thread::root_comment};
+use super::{Linear, activity::thought, api::thread::root_comment};
 use crate::{
     session::{Activity, Registry},
     shared::SessionRec,
@@ -23,6 +23,7 @@ impl Linear {
             found.sessions.len()
         );
         let now = crate::store::now_secs();
+        let mut target_found = false;
         for session in &found.sessions {
             let sid = session["id"].as_str().unwrap_or_default();
             let rec = self.store.session(sid);
@@ -33,6 +34,14 @@ impl Linear {
                 session["status"].as_str().unwrap_or("unknown"),
                 session["createdAt"].as_str().unwrap_or("unknown"),
             );
+            if rec.is_none() {
+                out.push_str("  reply: unavailable on this instance\n");
+            } else if target_found {
+                out.push_str("  reply: targets a newer session\n");
+            } else {
+                target_found = true;
+                let _ = writeln!(out, "  reply: {}", reply_route(root_comment(session)));
+            }
             match self.api.last_report(sid).await? {
                 Some(report) => {
                     let _ = writeln!(out, "  last {} at {}:", report.kind, report.at);
@@ -48,9 +57,7 @@ impl Linear {
 }
 
 impl Linear {
-    /// Posts `body` under the root comment of `issue`'s newest session of this instance and
-    /// runs it as that session's next turn, as a reply in the thread would. With `dry_run`,
-    /// only says where it would go.
+    /// Records the reply in the newest session of this instance and submits it there.
     pub async fn session_reply(
         &self,
         turns: &Arc<Registry<Self>>,
@@ -72,23 +79,31 @@ impl Linear {
             })
             .with_context(|| format!("{issue} has no agent session of this instance"))?;
         let sid = session["id"].as_str().unwrap_or_default();
-        let root = root_comment(session)
-            .with_context(|| format!("session {sid} has no root comment to reply under"))?;
-        let target = format!("session {sid} on {}, under comment {root}", rec.identifier);
+        let root = root_comment(session);
+        let target = format!("session {sid} on {}, {}", rec.identifier, reply_route(root));
         if dry_run {
             return Ok(format!("would reply in {target}; nothing was sent\n"));
         }
-        let issue_id = found.issue["id"].as_str().unwrap_or(&rec.issue_id);
-        // Held until the id is recorded, so the webhook Linear may send for the comment
-        // finds it and does not run the reply a second time.
-        let mut posted = self.posted_replies.lock().await;
-        let comment = self.api.reply_in_thread(issue_id, root, body).await?;
-        posted.insert(comment.clone());
-        drop(posted);
-        tracing::info!("[{sid}] reply {comment} from the CLI");
+        let receipt = if let Some(root) = root {
+            let issue_id = found.issue["id"].as_str().unwrap_or(&rec.issue_id);
+            // Hold the lock until the webhook can identify our comment and skip it.
+            let mut posted = self.posted_replies.lock().await;
+            let comment = self.api.reply_in_thread(issue_id, root, body).await?;
+            posted.insert(comment.clone());
+            format!(" (comment {comment})")
+        } else {
+            // Only Linear can create user prompts. A thought records the input without
+            // opening another thread or replacing the session's last report.
+            let content = thought(&format!("CLI reply\n\n{body}"));
+            self.api.post_activity(sid, content, false).await.with_context(|| {
+                format!("could not record the reply in session {sid}; check session status before retrying")
+            })?;
+            String::new()
+        };
+        tracing::info!("[{sid}] reply from the CLI{receipt}");
         self.start_or_hold(turns, sid, &issue_of(&rec), body.to_string(), Some(body))
             .await;
-        Ok(format!("replied in {target} (comment {comment})\n"))
+        Ok(format!("replied in {target}{receipt}\n"))
     }
 }
 
@@ -104,6 +119,13 @@ impl Linear {
             return false;
         };
         self.posted_replies.lock().await.remove(comment)
+    }
+}
+
+fn reply_route(root: Option<&str>) -> String {
+    match root {
+        Some(id) => format!("under comment {id}"),
+        None => "as a session activity (no comment thread)".into(),
     }
 }
 

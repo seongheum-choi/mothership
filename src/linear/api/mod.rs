@@ -191,12 +191,26 @@ impl Api {
 
     /// Posts an agent activity. Failures are logged, never fatal to the session.
     pub async fn activity(&self, session_id: &str, content: Value, ephemeral: bool) {
+        if let Err(e) = self.post_activity(session_id, content, ephemeral).await {
+            tracing::warn!("[{session_id}] activity failed: {e:#}");
+        }
+    }
+
+    /// A CLI reply needs confirmation from Linear before its turn can start.
+    pub(super) async fn post_activity(
+        &self,
+        session_id: &str,
+        content: Value,
+        ephemeral: bool,
+    ) -> Result<()> {
         let query = "mutation($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }";
         let input =
             json!({ "agentSessionId": session_id, "content": content, "ephemeral": ephemeral });
-        if let Err(e) = self.graphql(query, json!({ "input": input })).await {
-            tracing::warn!("[{session_id}] activity failed: {e:#}");
+        let data = self.graphql(query, json!({ "input": input })).await?;
+        if data["agentActivityCreate"]["success"] != true {
+            bail!("agentActivityCreate did not succeed");
         }
+        Ok(())
     }
 
     /// Updates agent session `id` with `input`, an `AgentSessionUpdateInput`.
