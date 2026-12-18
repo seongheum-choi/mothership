@@ -34,6 +34,7 @@ fn main() -> Result<ExitCode> {
         Some(cli::Command::EgressBridge { socket, port, argv }) => {
             host::egress_bridge(&socket, port, &argv).context("egress bridge")
         }
+        Some(cli::Command::UnixScope { argv }) => Err(host::unix_scope(&argv)),
         None => Ok(cli::usage(false)),
     }
 }
