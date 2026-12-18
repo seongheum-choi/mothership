@@ -22,7 +22,9 @@ use std::{
 ///   carry hooks past the `.git/hooks` rule; the other `allowWrite` paths can, as under Claude
 ///   Code's sandbox, so a tool may make and remove one as its lock (Playwright's `__dirlock`);
 /// - signals reach only processes in the same sandbox, as under Claude Code's;
-/// - [`ESCAPES`]: nothing outside the sandbox can be asked to run something for it.
+/// - [`ESCAPES`]: nothing outside the sandbox can be asked to run something for it, but a Unix
+///   socket under `own`, where a host run's `TMPDIR` is, can be connected to: those are the
+///   run's own, as `OpenTofu`'s providers serve it theirs;
 ///
 /// Paths are matched as written and as resolved, since Seatbelt sees resolved paths. The
 /// network stays open, as under Claude Code's sandbox with `bypassPermissions`, unless
@@ -47,6 +49,7 @@ pub(super) fn profile(
     let mut sb = String::from("(version 1)\n(allow default)\n");
     sb.push_str("(deny signal)\n(allow signal (target same-sandbox))\n");
     sb.push_str(ESCAPES);
+    rule(&mut sb, "allow network-outbound", &subpath(own));
     let rules = |tool| {
         deny.iter()
             .flat_map(move |r| filters(r, tool))
@@ -303,6 +306,7 @@ mod tests {
             format!(
                 "(version 1)\n(allow default)\n\
                  (deny signal)\n(allow signal (target same-sandbox))\n{}\
+                 (allow network-outbound (subpath \"/h/.m/host-runs/r1\"))\n\
                  (deny file-read* (subpath \"/h/.ssh\") (literal \"/h/.netrc\"))\n\
                  (allow file-read-metadata (literal \"/h/.m/host-runs\") (literal \"/h/.m\") \
                  (literal \"/h\") (literal \"/\"))\n\
@@ -424,11 +428,20 @@ mod tests {
         ] {
             assert!(runs(allowed), "{allowed}");
         }
-        // Outside the sandbox the same socket connects, so a refusal inside is the profile's.
+        // Outside the sandbox the same socket connects, so a refusal inside is the profile's:
+        // `sock` stands for ssh-agent's, `secret/own/sock` for one the run serves in its TMPDIR.
         let _listener = std::os::unix::net::UnixListener::bind(d.join("sock")).unwrap();
+        let _own = std::os::unix::net::UnixListener::bind(d.join("secret/own/sock")).unwrap();
         // A bareword handle: perl 5.34, macOS's, refuses `socket(my $s, …)`.
-        let connect = "perl -MSocket -e 'socket(S, AF_UNIX, SOCK_STREAM, 0) \
-                       && connect(S, pack_sockaddr_un(\"sock\")) or exit 1'";
+        let connect_to = |path: &str| {
+            format!(
+                "perl -MSocket -e 'socket(S, AF_UNIX, SOCK_STREAM, 0) \
+                 && connect(S, pack_sockaddr_un(\"{path}\")) or exit 1'"
+            )
+        };
+        let connect = connect_to("sock");
+        let connect = connect.as_str();
+        assert!(runs(&connect_to("secret/own/sock")));
         let free = |cmd: &str| {
             std::process::Command::new("/bin/sh")
                 .args(["-c", cmd])

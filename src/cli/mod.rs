@@ -41,6 +41,11 @@ pub enum Command {
         port: u16,
         argv: Vec<String>,
     },
+    /// Not for people: what a Linux run's bubblewrap starts its program through (see
+    /// [`crate::host::unix_scope`]).
+    UnixScope {
+        argv: Vec<String>,
+    },
 }
 
 /// What `mothership session` asks the running instance.
@@ -63,6 +68,14 @@ impl Command {
             return Some(Self::EgressBridge {
                 socket: socket.into(),
                 port: port.parse().ok()?,
+                argv: argv.iter().map(ToString::to_string).collect(),
+            });
+        }
+        if let [scope, argv @ ..] = args.as_slice()
+            && *scope == crate::host::UNIX_SCOPE
+            && !argv.is_empty()
+        {
+            return Some(Self::UnixScope {
                 argv: argv.iter().map(ToString::to_string).collect(),
             });
         }
@@ -192,6 +205,17 @@ mod tests {
         );
         assert_eq!(parse(&["egress-bridge", "/s", "x", "--", "sh"]), None);
         assert_eq!(parse(&["egress-bridge", "/s", "3128", "--"]), None);
+    }
+
+    #[test]
+    fn reads_the_unix_scope() {
+        assert_eq!(
+            parse(&["unix-scope", "tofu", "--help"]),
+            Some(Command::UnixScope {
+                argv: vec!["tofu".into(), "--help".into()],
+            })
+        );
+        assert_eq!(parse(&["unix-scope"]), None);
     }
 
     #[test]

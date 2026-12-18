@@ -37,3 +37,6 @@ pedantic = { level = "warn", priority = -1 }
 [lints.cargo]
 # Warn-by-default, but `scripts/check.sh` only turns rustc and clippy warnings into errors.
 unused_dependencies = "deny"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
