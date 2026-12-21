@@ -161,6 +161,31 @@ fn commit_settings(dir: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// A skill kept outside `.claude` and linked into it, as `team-alean/alean` has it.
+fn link_skill(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir.join(".agents/skills/x"))?;
+    std::fs::write(dir.join(".agents/skills/x/SKILL.md"), "x")?;
+    std::fs::create_dir_all(dir.join(".claude/skills"))?;
+    std::os::unix::fs::symlink("../../.agents/skills/x", dir.join(".claude/skills/x"))?;
+    Ok(())
+}
+
+/// A reset to the branch as pushed drops a local commit and keeps the linked skill.
+async fn check_reset(
+    worktree: &Path,
+    request: impl AsyncFnOnce(usize, Value) -> Result<Value>,
+) -> Result<()> {
+    git(worktree, &["push", "-q", "origin", "upper"])?;
+    git(worktree, &["commit", "--allow-empty", "-qm", "extra"])?;
+    let answer = request(10, json!({"kind":"git","op":"reset"})).await?;
+    ensure!(answer["result"].is_string(), "{answer}");
+    ensure!(git(worktree, &["log", "-1", "--format=%s"])? == "upper");
+    let link = std::fs::read_link(worktree.join(".claude/skills/x"))?;
+    ensure!(link == Path::new("../../.agents/skills/x"), "{link:?}");
+    ensure!(std::fs::read_to_string(worktree.join(".claude/skills/x/SKILL.md"))? == "x");
+    Ok(())
+}
+
 async fn check_git_runs(h: &Harness, rebase: &Value) -> Result<()> {
     // A fetch under the session's own rules, then the local run that alone may write `.claude`.
     let sandbox = h.calls("sandbox-exec");
@@ -191,11 +216,13 @@ fn check_updated_refs(answer: &Value) -> Result<()> {
 }
 
 /// A `git` rebase brings in the `.claude/` the default branch changed, which neither the agent's
-/// sandbox nor any other run may write, and the system prompt says how to ask for one.
+/// sandbox nor any other run may write, and the system prompt says how to ask for one. A link
+/// in `.claude` to a skill elsewhere in the worktree comes along through every operation.
 async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
     let h = Harness::start(&ctx, Setup::default()).await?;
     let upstream = h.home.join("upstream");
     git(&h.home, &["init", "-q", "-b", "main", "upstream"])?;
+    link_skill(&upstream)?;
     commit_settings(&upstream, "v1")?;
     let clone = h.home.join("src/app");
     git(
@@ -292,7 +319,7 @@ async fn host_run_rebases_onto_a_changed_claude_dir(ctx: Ctx) -> Result<()> {
         "{answer}"
     );
     ensure!(git(&worktree, &["branch", "--show-current"])? == "upper");
-    Ok(())
+    check_reset(&worktree, request).await
 }
 
 /// A command the repository names in `repos.json` runs in the worktree when the session asks,

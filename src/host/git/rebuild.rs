@@ -19,8 +19,17 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// The files a tree must have, with their contents: path, bytes, executable.
-pub(super) type Files = BTreeMap<PathBuf, (Vec<u8>, bool)>;
+/// The files a tree must have, with their contents: path, then bytes and kind, as git keeps
+/// them: a link's bytes are its target.
+pub(super) type Files = BTreeMap<PathBuf, (Vec<u8>, Kind)>;
+
+/// What a tree's entry is, as git's mode tells it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum Kind {
+    File,
+    Exec,
+    Link,
+}
 
 /// Empties `workspace/.claude` but for the entries named in `kept` that are still the file or
 /// directory (device, inode) given there, then writes `files` into it.
@@ -54,8 +63,8 @@ pub(super) fn rebuild(
             remove_at(&claude, &name)?;
         }
     }
-    for (rel, (bytes, exec)) in files {
-        write_at(&claude, rel, bytes, *exec)?;
+    for (rel, (bytes, kind)) in files {
+        write_at(&claude, rel, bytes, *kind)?;
     }
     Ok(())
 }
@@ -136,9 +145,9 @@ fn open_up(dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
     )?)
 }
 
-/// Writes `bytes` at `rel` under `root` as a new file, making each directory on the way; any
-/// of them that is a link, or a file already there, fails it.
-fn write_at(root: &OwnedFd, rel: &Path, bytes: &[u8], exec: bool) -> io::Result<()> {
+/// Writes `bytes` at `rel` under `root` as a new file, or a new link to them, making each
+/// directory on the way; any of them that is a link, or a file already there, fails it.
+fn write_at(root: &OwnedFd, rel: &Path, bytes: &[u8], kind: Kind) -> io::Result<()> {
     let parts: Vec<&OsStr> = (rel.components())
         .map(|c| match c {
             Component::Normal(part) => Ok(part),
@@ -164,7 +173,14 @@ fn write_at(root: &OwnedFd, rel: &Path, bytes: &[u8], exec: bool) -> io::Result<
         }
         dir = open_dir(&dir, *part)?;
     }
-    let mode = Mode::from_raw_mode(if exec { 0o755 } else { 0o644 });
+    if kind == Kind::Link {
+        return Ok(rustix::fs::symlinkat(
+            OsStr::from_bytes(bytes),
+            &dir,
+            *file,
+        )?);
+    }
+    let mode = Mode::from_raw_mode(if kind == Kind::Exec { 0o755 } else { 0o644 });
     let flags = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = rustix::fs::openat(&dir, *file, flags, mode)?;
     rustix::fs::fchmod(&fd, mode)?;
@@ -197,10 +213,16 @@ mod tests {
             .unwrap();
         let wt = std::fs::metadata(ws.join(".claude/worktrees")).unwrap();
         let kept = [(OsStr::new("worktrees"), (wt.dev(), wt.ino()))];
-        let files = Files::from([(
-            PathBuf::from("hooks/check.sh"),
-            (b"#!/bin/sh".to_vec(), true),
-        )]);
+        let files = Files::from([
+            (
+                PathBuf::from("hooks/check.sh"),
+                (b"#!/bin/sh".to_vec(), Kind::Exec),
+            ),
+            (
+                PathBuf::from("skills/x"),
+                (b"../../.agents/skills/x".to_vec(), Kind::Link),
+            ),
+        ]);
 
         rebuild(&ws, &kept, &files).unwrap();
         let mut left: Vec<_> = std::fs::read_dir(ws.join(".claude"))
@@ -208,7 +230,11 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         left.sort();
-        assert_eq!(left, ["hooks", "worktrees"]);
+        assert_eq!(left, ["hooks", "skills", "worktrees"]);
+        assert_eq!(
+            std::fs::read_link(ws.join(".claude/skills/x")).unwrap(),
+            Path::new("../../.agents/skills/x")
+        );
         let hook = ws.join(".claude/hooks/check.sh");
         assert_eq!(std::fs::read_to_string(&hook).unwrap(), "#!/bin/sh");
         assert_eq!(

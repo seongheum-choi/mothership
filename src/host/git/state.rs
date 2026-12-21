@@ -91,7 +91,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let marker = d.join("broken/ws");
         let files = |text: &str| {
-            super::super::rebuild::Files::from([("settings.json".into(), (text.into(), false))])
+            let file = (text.into(), super::super::rebuild::Kind::File);
+            super::super::rebuild::Files::from([("settings.json".into(), file)])
         };
         let ran = |text: &str| std::fs::write(root.join("settings.json"), text).unwrap();
         let read = || std::fs::read_to_string(root.join("settings.json")).unwrap();
