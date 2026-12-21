@@ -2,12 +2,15 @@
 //! read without following links, compared by digest, and on any difference rebuilt whole with
 //! plain file writes, never a git command, which could run filters the repository configures.
 
-use super::rebuild::Files;
+use super::rebuild::{Files, Kind};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     io::{self, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
 };
 
@@ -22,13 +25,11 @@ const CAP: (u64, usize) = (64 << 20, 10_000);
 /// What is at one path under `.claude`.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(super) enum Entry {
-    File {
-        digest: [u8; 32],
-        exec: bool,
-    },
+    /// A plain file's contents, or a link's target, as [`Files`] has them.
+    File { digest: [u8; 32], kind: Kind },
     /// One of [`KEEP`]: which file or directory it is (device, inode), not what it holds.
     Kept(u64, u64),
-    /// A link, a FIFO, something unreadable, or `.claude` past [`CAP`]: never what is wanted.
+    /// A FIFO, something unreadable, or `.claude` past [`CAP`]: never what is wanted.
     Other,
 }
 
@@ -73,6 +74,8 @@ fn walk(root: &Path, rel: &Path, tree: &mut Tree, read: &mut u64) {
                 continue;
             } else if kind.is_file() {
                 file(&root.join(&rel), read).unwrap_or(Entry::Other)
+            } else if kind.is_symlink() {
+                link(&root.join(&rel), read).unwrap_or(Entry::Other)
             } else {
                 Entry::Other
             };
@@ -97,22 +100,34 @@ fn file(path: &Path, read: &mut u64) -> io::Result<Entry> {
         hash.update(&chunk[..n]);
         *read += n as u64;
     }
+    let exec = meta.permissions().mode() & 0o100 != 0;
     Ok(Entry::File {
         digest: hash.finalize().into(),
-        exec: meta.permissions().mode() & 0o100 != 0,
+        kind: if exec { Kind::Exec } else { Kind::File },
+    })
+}
+
+/// A link's target, never followed.
+fn link(path: &Path, read: &mut u64) -> io::Result<Entry> {
+    let target = std::fs::read_link(path)?;
+    let bytes = target.as_os_str().as_bytes();
+    *read += bytes.len() as u64;
+    Ok(Entry::File {
+        digest: Sha256::digest(bytes).into(),
+        kind: Kind::Link,
     })
 }
 
 /// What a check wants: `files`, and the [`KEEP`] entries `before` had, as they were.
 fn wanted(files: &Files, before: &Tree) -> Tree {
     let kept = before.iter().filter(|(_, e)| matches!(e, Entry::Kept(..)));
-    let files = files.iter().map(|(rel, (bytes, exec))| {
+    let files = files.iter().map(|(rel, (bytes, kind))| {
         let digest = Sha256::digest(bytes).into();
         (
             rel.clone(),
             Entry::File {
                 digest,
-                exec: *exec,
+                kind: *kind,
             },
         )
     });
@@ -246,8 +261,9 @@ mod tests {
             "{before:?}"
         );
         let files: Files = [
-            ("settings.json", ("new", false)),
-            ("hooks/check.sh", ("#!/bin/sh", true)),
+            ("settings.json", ("new", Kind::File)),
+            ("hooks/check.sh", ("#!/bin/sh", Kind::Exec)),
+            ("agents/x", ("../../.agents/x", Kind::Link)),
         ]
         .map(|(p, (b, x))| (PathBuf::from(p), (b.as_bytes().to_vec(), x)))
         .into();
@@ -262,11 +278,13 @@ mod tests {
             PermissionsExt::from_mode(0o755),
         )
         .unwrap();
+        std::fs::create_dir(root.join("agents")).unwrap();
+        std::os::unix::fs::symlink("../../.agents/x", root.join("agents/x")).unwrap();
         assert_eq!(settle(&root, &before, &files), Ok(Vec::new()));
         let good = snapshot(&root);
 
         // And what it may not: a hook not executable, a planted link, a directory nobody may
-        // read, Claude Code's own file replaced, `settings.json` gone.
+        // read, Claude Code's own file replaced, `settings.json` gone, a link moved elsewhere.
         std::fs::set_permissions(
             root.join("hooks/check.sh"),
             PermissionsExt::from_mode(0o644),
@@ -281,11 +299,14 @@ mod tests {
         std::fs::rename(root.join("settings.local.json"), base.join("old-local")).unwrap();
         std::fs::write(root.join("settings.local.json"), "hooks").unwrap();
         std::fs::remove_file(root.join("settings.json")).unwrap();
+        std::fs::remove_file(root.join("agents/x")).unwrap();
+        std::os::unix::fs::symlink("../../..", root.join("agents/x")).unwrap();
         let mut found = settle(&root, &before, &files).unwrap();
         found.sort();
         assert_eq!(
             found,
             [
+                "`.claude/agents/x` was not expected",
                 "`.claude/hooks/check.sh` was not expected",
                 "`.claude/link` was not expected",
                 "`.claude/settings.json` was missing",

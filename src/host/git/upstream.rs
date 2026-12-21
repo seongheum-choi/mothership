@@ -3,7 +3,7 @@
 //! run must leave. The workspace's clone cannot vouch for any of it: the session writes its
 //! refs, its objects, its commit graph and its `shallow` file.
 
-use super::rebuild::Files;
+use super::rebuild::{Files, Kind};
 use crate::host::TIMEOUT;
 use sha2::{Digest, Sha256};
 use std::{
@@ -103,7 +103,7 @@ impl Upstream {
 
     /// `commit`'s `.claude`: its tree's id (none when it has none) and its files. Refused when
     /// `commit` also has a `.claude` in other letter case, which a case-insensitive file system
-    /// would check out into the same directory.
+    /// would check out into the same directory, or a link there that [`super::link`] refuses.
     pub async fn claude(&self, commit: &str) -> Result<(Option<String>, Files), String> {
         let top = self.run(&["ls-tree", "-z", commit]).await?;
         let mut id = None;
@@ -128,9 +128,12 @@ impl Upstream {
             tracing::debug!("fetched no blobs ahead for {commit}");
         }
         let mut tree = Files::new();
-        for (rel, exec, oid) in files {
+        for (rel, kind, oid) in files {
             let bytes = self.run(&["cat-file", "blob", &oid]).await?;
-            tree.insert(rel, (bytes, exec));
+            tree.insert(rel, (bytes, kind));
+        }
+        if let Some(rel) = super::link::outside(&tree) {
+            return Err(unsupported(&Path::new(".claude").join(rel)));
         }
         Ok((id, tree))
     }
@@ -200,19 +203,20 @@ fn record(record: &[u8]) -> Result<(&str, &str, &Path), String> {
     }
 }
 
-/// The files of `ls-tree -r -z … -- .claude`: path under `.claude`, whether it is executable,
-/// blob. A link or a submodule there is refused, and so is a `.claude` that is not a directory.
-fn listing(out: &[u8]) -> Result<Vec<(PathBuf, bool, String)>, String> {
+/// The files of `ls-tree -r -z … -- .claude`: path under `.claude`, kind, blob. A submodule
+/// there is refused, and so is a `.claude` that is not a directory.
+fn listing(out: &[u8]) -> Result<Vec<(PathBuf, Kind, String)>, String> {
     let file = |(mode, oid, path): (&str, &str, &Path)| {
         let rel = (path.strip_prefix(".claude").ok())
             .filter(|r| !r.as_os_str().is_empty())
             .ok_or_else(|| unsupported(path))?;
-        let exec = match mode {
-            "100644" => false,
-            "100755" => true,
+        let kind = match mode {
+            "100644" => Kind::File,
+            "100755" => Kind::Exec,
+            "120000" => Kind::Link,
             _ => return Err(unsupported(path)),
         };
-        Ok((rel.to_path_buf(), exec, oid.to_string()))
+        Ok((rel.to_path_buf(), kind, oid.to_string()))
     };
     records(out)?.into_iter().map(file).collect()
 }
@@ -241,17 +245,18 @@ mod tests {
 
     #[test]
     fn reads_a_listing() {
-        let out = b"100644 blob aa\t.claude/settings.json\x00100755 blob bb\t.claude/hooks/x\0";
+        let out = b"100644 blob aa\t.claude/settings.json\x00100755 blob bb\t.claude/hooks/x\0\
+            120000 blob cc\t.claude/link\0";
         assert_eq!(
             listing(out).unwrap(),
             [
-                (PathBuf::from("settings.json"), false, "aa".to_string()),
-                (PathBuf::from("hooks/x"), true, "bb".to_string()),
+                (PathBuf::from("settings.json"), Kind::File, "aa".to_string()),
+                (PathBuf::from("hooks/x"), Kind::Exec, "bb".to_string()),
+                (PathBuf::from("link"), Kind::Link, "cc".to_string()),
             ]
         );
         for bad in [
-            &b"120000 blob aa\t.claude/link\0"[..],
-            b"160000 commit aa\t.claude/sub\0",
+            &b"160000 commit aa\t.claude/sub\0"[..],
             b"100644 blob aa\t.claude\0",
         ] {
             assert!(listing(bad).is_err(), "{}", String::from_utf8_lossy(bad));
@@ -259,7 +264,8 @@ mod tests {
     }
 
     /// An `origin` whose `main` changed its `.claude` (a guard added) after `old` forked from it,
-    /// with `ok` forked after, `bad` changing it, and `case` adding a `.Claude`.
+    /// with `ok` forked after, `bad` changing it, `case` adding a `.Claude` and `out` a link out
+    /// of the worktree beside the one into it that `main` has.
     #[tokio::test]
     async fn tells_which_branches_keep_the_default_branchs_claude() {
         let d = std::env::temp_dir().join(format!("mothership-up-{}", std::process::id()));
@@ -279,6 +285,12 @@ mod tests {
         std::fs::write(origin.join(".claude/hooks/x"), "#!/bin/sh").unwrap();
         let exec = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(origin.join(".claude/hooks/x"), exec).unwrap();
+        std::fs::create_dir_all(origin.join(".claude/skills")).unwrap();
+        let link = |target: &str, name: &str| {
+            std::os::unix::fs::symlink(target, origin.join(".claude/skills").join(name)).unwrap();
+        };
+        link("../../.agents/skills/x", "x");
+        commit(&[(".agents/skills/x/SKILL.md", "x")], "skill");
         commit(&[(".claude/settings.json", "{}")], "init");
         git(&origin, &["checkout", "-qb", "old"]);
         commit(&[("a", "a")], "a");
@@ -290,6 +302,9 @@ mod tests {
         commit(&[(".claude/settings.json", r#"{"hooks":1}"#)], "hook");
         git(&origin, &["checkout", "-qb", "case", "main"]);
         commit(&[(".Claude/settings.json", r#"{"hooks":1}"#)], "case");
+        git(&origin, &["checkout", "-qb", "out", "main"]);
+        link("../../../y", "y");
+        commit(&[], "out");
         git(&origin, &["checkout", "-q", "main"]);
 
         let env: Vec<(String, String)> = std::env::vars().collect();
@@ -308,13 +323,19 @@ mod tests {
         assert_ne!(id("bad").await, main_id);
         let case = up.claude(&up.fetch("case").await.unwrap()).await;
         assert!(case.unwrap_err().contains(".Claude"));
+        let out = up.claude(&up.fetch("out").await.unwrap()).await;
+        assert_eq!(out.unwrap_err(), unsupported(Path::new(".claude/skills/y")));
         assert!(up.fetch("missing").await.is_err());
-        let file = |text: &str, exec| (text.as_bytes().to_vec(), exec);
+        let file = |text: &str, kind| (text.as_bytes().to_vec(), kind);
         assert_eq!(
             files,
             Files::from([
-                ("hooks/x".into(), file("#!/bin/sh", true)),
-                ("settings.json".into(), file(r#"{"deny":1}"#, false)),
+                ("hooks/x".into(), file("#!/bin/sh", Kind::Exec)),
+                ("settings.json".into(), file(r#"{"deny":1}"#, Kind::File)),
+                (
+                    "skills/x".into(),
+                    file("../../.agents/skills/x", Kind::Link)
+                ),
             ])
         );
         drop(up);

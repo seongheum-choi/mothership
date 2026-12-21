@@ -15,6 +15,7 @@
 
 mod claude_dir;
 mod clone;
+mod link;
 mod mise;
 mod op;
 mod rebuild;
