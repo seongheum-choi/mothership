@@ -3,6 +3,7 @@
 //! run must leave. The workspace's clone cannot vouch for any of it: the session writes its
 //! refs, its objects, its commit graph and its `shallow` file.
 
+use super::link::unsupported;
 use super::rebuild::{Files, Kind};
 use crate::host::TIMEOUT;
 use sha2::{Digest, Sha256};
@@ -221,13 +222,6 @@ fn listing(out: &[u8]) -> Result<Vec<(PathBuf, Kind, String)>, String> {
     records(out)?.into_iter().map(file).collect()
 }
 
-fn unsupported(path: &Path) -> String {
-    format!(
-        "`{}` upstream is not a plain file in a `.claude` directory; a person must do this",
-        path.display()
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,8 +258,9 @@ mod tests {
     }
 
     /// An `origin` whose `main` changed its `.claude` (a guard added) after `old` forked from it,
-    /// with `ok` forked after, `bad` changing it, `case` adding a `.Claude` and `out` a link out
-    /// of the worktree beside the one into it that `main` has.
+    /// with `ok` forked after, `bad` changing it, `case` adding a `.Claude`, `out` a link out
+    /// of the worktree beside the one into it that `main` has, `hook` a hook that is a link and
+    /// `top` a `.claude` that is one.
     #[tokio::test]
     async fn tells_which_branches_keep_the_default_branchs_claude() {
         let d = std::env::temp_dir().join(format!("mothership-up-{}", std::process::id()));
@@ -305,6 +300,14 @@ mod tests {
         git(&origin, &["checkout", "-qb", "out", "main"]);
         link("../../../y", "y");
         commit(&[], "out");
+        git(&origin, &["checkout", "-qb", "hook", "main"]);
+        let hook = origin.join(".claude/hooks/y");
+        std::os::unix::fs::symlink("../../.agents/skills/x/SKILL.md", hook).unwrap();
+        commit(&[], "hook");
+        git(&origin, &["checkout", "-qb", "top", "main"]);
+        git(&origin, &["rm", "-rq", ".claude"]);
+        std::os::unix::fs::symlink(".agents", origin.join(".claude")).unwrap();
+        commit(&[], "top");
         git(&origin, &["checkout", "-q", "main"]);
 
         let env: Vec<(String, String)> = std::env::vars().collect();
@@ -325,6 +328,10 @@ mod tests {
         assert!(case.unwrap_err().contains(".Claude"));
         let out = up.claude(&up.fetch("out").await.unwrap()).await;
         assert_eq!(out.unwrap_err(), unsupported(Path::new(".claude/skills/y")));
+        let hook = up.claude(&up.fetch("hook").await.unwrap()).await;
+        assert_eq!(hook.unwrap_err(), unsupported(Path::new(".claude/hooks/y")));
+        let top = up.claude(&up.fetch("top").await.unwrap()).await;
+        assert_eq!(top.unwrap_err(), unsupported(Path::new(".claude")));
         assert!(up.fetch("missing").await.is_err());
         let file = |text: &str, kind| (text.as_bytes().to_vec(), kind);
         assert_eq!(

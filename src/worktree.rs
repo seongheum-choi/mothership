@@ -139,6 +139,12 @@ pub async fn remove(repo: &Path, dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Deletes `branch` from the main clone `repo`: one [`ensure`] made for a worktree refused at
+/// once, before anything was committed on it.
+pub async fn delete_branch(repo: &Path, branch: &str) -> Result<()> {
+    git(repo, &["branch", "-D", "--", branch]).await.map(drop)
+}
+
 pub async fn has_branch(repo: &Path, branch: &str) -> bool {
     has_ref(repo, &format!("refs/heads/{branch}")).await
 }

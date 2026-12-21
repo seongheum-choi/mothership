@@ -17,6 +17,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     linear_routes_between_two_repositories,
     linear_refused_reply_is_not_kept,
     linear_lost_worktree_is_cut_again_where_its_branch_is,
+    linear_worktree_with_a_settings_link_is_refused,
 ];
 
 /// Delegates `issue` as session `sid` and returns the directory its turn ran in.
@@ -291,5 +292,41 @@ async fn linear_lost_worktree_is_cut_again_where_its_branch_is(ctx: Ctx) -> Resu
     ensure!(main_clone(cwd)? == lib.display().to_string());
     ensure!(git(cwd, &["branch", "--show-current"])?.trim() == "alice/sh-40");
     ensure!(git(cwd, &["log", "-1", "--format=%s"])?.trim() == "work so far");
+    Ok(())
+}
+
+/// A worktree cut from a default branch whose `.claude/settings.json` is a link is refused and
+/// removed before any agent runs in it; once the link is gone, the next prompt cuts it.
+async fn linear_worktree_with_a_settings_link_is_refused(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, Setup::default()).await?;
+    let main = h.home.join("src/app");
+    std::fs::create_dir_all(main.join(".claude"))?;
+    std::fs::write(main.join("settings.json"), "{}")?;
+    std::os::unix::fs::symlink("../settings.json", main.join(".claude/settings.json"))?;
+    git(&main, &["add", "."])?;
+    git(&main, &["commit", "-qm", "linked settings"])?;
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    let issue = issue(34, "Set it up.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s34", &issue, "context of SH-34")).await? == 200);
+    let error = h.activity("s34", "error", 1).await?;
+    let refusal = "`.claude/settings.json` upstream is not a plain file in a `.claude` directory";
+    ensure!(body(&error).contains(refusal), "{error}");
+    ensure!(h.calls("claude").is_empty(), "no agent ran");
+    let worktree = h.home.join(".mothership/worktrees/SH-34");
+    ensure!(!worktree.exists(), "the refused worktree is removed");
+    let branches = git(&main, &["branch", "--list", "alice/sh-34"])?;
+    ensure!(
+        branches.is_empty(),
+        "and the branch made for it: {branches}"
+    );
+
+    git(&main, &["rm", "-q", ".claude/settings.json"])?;
+    git(&main, &["commit", "-qm", "plain settings"])?;
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    ensure!(h.linear(prompted("s34", &issue, "Again.")).await? == 200);
+    h.activity("s34", "response", 1).await?;
+    ensure!(worktree.join(".git").exists());
+    ensure!(git(&worktree, &["branch", "--show-current"])? == "alice/sh-34");
     Ok(())
 }

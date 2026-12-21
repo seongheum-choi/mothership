@@ -24,7 +24,7 @@ pub use codex::{CodexHome, runner as codex_runner};
 pub use command::prompt as commands_prompt;
 pub use egress::{COMMAND as EGRESS_BRIDGE, Egress, bridge as egress_bridge};
 pub use git::prompt as git_prompt;
-pub use git::{GitRuns, MiseInstall, broken_marker, refuse_broken};
+pub use git::{GitRuns, MiseInstall, broken_marker, check_new_worktree, refuse_broken};
 pub use sandbox::Runtime;
 pub use sandbox::prompt as sandbox_prompt;
 pub use watch::{Watch, watch};

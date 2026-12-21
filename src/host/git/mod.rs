@@ -23,6 +23,7 @@ mod run;
 mod state;
 mod upstream;
 
+pub use link::check_new_worktree;
 pub use mise::MiseInstall;
 pub use op::{Op, parse, prompt};
 pub use state::{GitRuns, broken_marker, refuse_broken};
