@@ -209,7 +209,7 @@ fn on_repos(
     // Only a Gerrit that hears reviews keeps projects.
     let gerrit = gerrit.zip(
         (cfg.gerrit.as_ref())
-            .filter(|c| c.webhook_token.is_some())
+            .filter(|c| c.hears_reviews())
             .map(|c| c.url.clone()),
     );
     let (review, gerrit_on) = (cfg.review, cfg.gerrit.is_some());

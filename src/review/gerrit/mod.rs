@@ -1,16 +1,18 @@
 //! Gerrit review: agents push changes and answer review comments on Gerrit with the account in
-//! `GERRIT_USERNAME`, through git and the `gerrit-reply` wrapper. Reviews come back through
-//! `POST /gerrit-webhook` as `comment-added` events and continue the Linear session of the
+//! `GERRIT_USERNAME`, through git and the `gerrit-reply` wrapper. Reviews come back by polling
+//! the agent's changes over REST (`poll.rs`) and, with its token, through
+//! `POST /gerrit-webhook` as `comment-added` events, and continue the Linear session of the
 //! issue whose key is the change's topic.
 //!
-//! Review text reaches an agent that runs without permission prompts, so only requests with the
-//! webhook token are read, only reviews by `GERRIT_TRUSTED_EMAILS` are heard, only when they
+//! Review text reaches an agent that runs without permission prompts, so only webhook requests
+//! with its token are read, only reviews by `GERRIT_TRUSTED_EMAILS` are heard, only when they
 //! mention the agent, and only on changes of this instance's git repositories.
 
 mod api;
 mod event;
 #[cfg(test)]
 mod git_test;
+pub mod poll;
 mod project;
 mod prompt;
 pub mod proxy;
@@ -57,7 +59,7 @@ impl Gerrit {
             projects: RwLock::default(),
             budget: Mutex::default(),
         };
-        if cfg.webhook_token.is_some() {
+        if cfg.hears_reviews() {
             gerrit.set_repos(&cfg.url, repos);
         }
         Ok(gerrit)
@@ -92,10 +94,10 @@ pub struct Hook {
     pub refresh: Box<dyn Fn() + Send + Sync>,
 }
 
-pub fn routes<S: Clone + Send + Sync + 'static>(hook: Hook) -> Router<S> {
+pub fn routes<S: Clone + Send + Sync + 'static>(hook: Arc<Hook>) -> Router<S> {
     Router::new()
         .route("/gerrit-webhook", post(webhook))
-        .with_state(Arc::new(hook))
+        .with_state(hook)
 }
 
 async fn webhook(State(hook): State<Arc<Hook>>, headers: HeaderMap, body: Bytes) -> StatusCode {
@@ -144,6 +146,7 @@ mod tests {
             http_password: "secret".into(),
             webhook_token: Some("token".into()),
             trusted_emails: vec!["Alice@Example.com".into()],
+            poll_interval: std::time::Duration::from_secs(60),
             mention: "acme-bot".into(),
         }
     }

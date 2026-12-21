@@ -3,6 +3,7 @@
 
 use crate::{
     fake::{HOLD, HOST_COMMAND, RELEASE},
+    gerrit::GerritMock,
     harness::{Ctx, GERRIT_TOKEN, GERRIT_TRUSTED, Harness, Setup, Skipped, eventually},
     scenarios::{Scenario, argv, created, flag, issue, prompted, scenarios},
 };
@@ -17,6 +18,8 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     gerrit_access_requires_an_allowed_host,
     gerrit_review_continues_the_session_of_its_topic,
     gerrit_repository_commands_get_the_turn_grant,
+    gerrit_reviews_are_polled_once_across_a_restart,
+    gerrit_webhook_and_poll_hear_a_review_once,
 ];
 
 /// The repository's `origin`: a Gerrit project on the mock's host, over SSH as pilots clone it.
@@ -428,6 +431,163 @@ async fn gerrit_review_continues_the_session_of_its_topic(ctx: Ctx) -> Result<()
     ensure!(
         h.prompts_with("aside to a reviewer").is_empty(),
         "review without a mention heard"
+    );
+    Ok(())
+}
+
+/// When the newest message the seeded last poll saw was written: 2026-11-07 10:00:00 UTC.
+const POLLED: u64 = 1_794_045_600;
+
+/// A message on a change: its id, its time on 2026-11-07, its author's email, whose local part
+/// is the username, its text, and the comments written with it (id, path, line, text).
+type Message<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, Option<u64>, &'a str)],
+);
+
+/// Gerrit polled every second, carrying on from a poll at [`POLLED`], with or without the
+/// webhook.
+fn polling(webhook: bool) -> Setup {
+    let mut env = vec![("GERRIT_POLL_SECONDS", "1".to_string())];
+    if !webhook {
+        env.push(("GERRIT_WEBHOOK_TOKEN", String::new()));
+    }
+    Setup {
+        repos: vec![("app", ORIGIN)],
+        gerrit: true,
+        env,
+        state: Some(json!({"gerrit_reviews": {"polled": POLLED}})),
+        ..Setup::default()
+    }
+}
+
+/// Puts `messages` on change 12 of `team/app`, topic `topic`, for the review's REST calls, and
+/// returns the change as the poll lists it.
+fn post(gerrit: &GerritMock, topic: &str, messages: &[Message]) -> Value {
+    let mut listed = Vec::new();
+    let mut by_path = serde_json::Map::new();
+    for (id, time, email, text, comments) in messages {
+        let username = email.split('@').next();
+        let author =
+            json!({"_account_id": 1, "name": "Alice", "email": email, "username": username});
+        let date = format!("2026-11-07 {time}.000000000");
+        listed.push(json!({"id": id, "author": author, "date": date, "message": text, "_revision_number": 2}));
+        for (cid, path, line, comment) in *comments {
+            let list = by_path.entry(*path).or_insert_with(|| json!([]));
+            list.as_array_mut().expect("a list").push(json!({
+                "id": cid, "author": author, "updated": date, "line": line, "patch_set": 2,
+                "message": comment, "unresolved": true,
+            }));
+        }
+    }
+    gerrit.set_review(12, Value::from(listed.clone()), Value::Object(by_path));
+    json!({"project": "team/app", "topic": topic, "_number": 12, "messages": listed})
+}
+
+/// Waits until the poll has listed the changes `n` more times.
+async fn polls(gerrit: &GerritMock, n: usize) -> Result<()> {
+    let target = gerrit.read(|r| r.polls) + n;
+    eventually("Gerrit polls", || {
+        (gerrit.read(|r| r.polls) >= target).then_some(())
+    })
+    .await
+}
+
+/// Without the webhook, the poll hears a trusted reviewer's new comment that mentions the agent
+/// on a change whose topic is the session's issue, once however often it polls. A message from
+/// before the last poll and the agent's own are not heard, and a review posted while mothership
+/// is down is heard once it starts again.
+async fn gerrit_reviews_are_polled_once_across_a_restart(ctx: Ctx) -> Result<()> {
+    let mut h = Harness::start(&ctx, polling(false)).await?;
+    h.logged("gerrit: polling reviews every 1s").await?;
+    let issue = issue(36, "Ship it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s36", &issue, "context of SH-36")).await? == 200);
+    h.activity("s36", "response", 1).await?;
+    let old: Message = (
+        "m0",
+        "09:58:00",
+        GERRIT_TRUSTED,
+        "@acme-bot before the poll",
+        &[],
+    );
+    let own: Message = (
+        "m1",
+        "10:04:00",
+        "acme-bot@example.com",
+        "@acme-bot mine",
+        &[],
+    );
+    let rename = [("c1", "src/lib.rs", Some(3), "@acme-bot rename this")];
+    let first: Message = ("m2", "10:05:00", GERRIT_TRUSTED, "(1 comment)", &rename);
+    let gerrit = h.gerrit.as_ref().context("gerrit is on")?;
+    gerrit.set_changes(vec![post(gerrit, "SH-36", &[old, own, first])]);
+    let call = h.prompt_with("rename this").await?;
+    let prompt = call["prompt"].as_str().unwrap_or_default();
+    ensure!(
+        prompt.contains("answer with `gerrit-reply 12 2 c1 src/lib.rs 3`"),
+        "{prompt}"
+    );
+    polls(gerrit, 3).await?;
+    ensure!(h.prompts_with("rename this").len() == 1, "heard twice");
+    for unheard in ["before the poll", "mine"] {
+        ensure!(h.prompts_with(unheard).is_empty(), "{unheard:?} heard");
+    }
+
+    h.terminate().await?;
+    let more = [("c2", "src/lib.rs", Some(5), "@acme-bot and this")];
+    let second: Message = ("m3", "10:07:00", GERRIT_TRUSTED, "(1 comment)", &more);
+    let gerrit = h.gerrit.as_ref().context("gerrit is on")?;
+    gerrit.set_changes(vec![post(gerrit, "SH-36", &[old, own, first, second])]);
+    h.start_again().await?;
+    h.prompt_with("and this").await?;
+    let gerrit = h.gerrit.as_ref().context("gerrit is on")?;
+    polls(gerrit, 3).await?;
+    ensure!(
+        h.prompts_with("rename this").len() == 1,
+        "heard again after the restart"
+    );
+    ensure!(h.prompts_with("and this").len() == 1, "heard twice");
+    Ok(())
+}
+
+/// With both the webhook and the poll on, a review starts one turn, whichever hears it first.
+async fn gerrit_webhook_and_poll_hear_a_review_once(ctx: Ctx) -> Result<()> {
+    let h = Harness::start(&ctx, polling(true)).await?;
+    let gerrit = h.gerrit.as_ref().context("gerrit is on")?;
+    let url = gerrit.url.clone();
+    let issue = issue(37, "Ship it.");
+    h.mock.add_issue(&issue);
+    ensure!(h.linear(created("s37", &issue, "context of SH-37")).await? == 200);
+    h.activity("s37", "response", 1).await?;
+
+    let rename = [("c1", "src/lib.rs", Some(3), "@acme-bot rename this")];
+    let first: Message = ("m1", "10:05:00", GERRIT_TRUSTED, "(1 comment)", &rename);
+    let change = post(gerrit, "SH-37", &[first]);
+    let event = comment_added(&url, 12, "SH-37", GERRIT_TRUSTED, first.3);
+    ensure!(h.gerrit_event(GERRIT_TOKEN, &event).await? == 200);
+    h.prompt_with("rename this").await?;
+    gerrit.set_changes(vec![change]);
+    polls(gerrit, 3).await?;
+    ensure!(
+        h.prompts_with("rename this").len() == 1,
+        "the poll heard it again"
+    );
+
+    let more = [("c2", "src/lib.rs", Some(5), "@acme-bot and this")];
+    let second: Message = ("m2", "10:07:00", GERRIT_TRUSTED, "(2 comments)", &more);
+    gerrit.set_changes(vec![post(gerrit, "SH-37", &[first, second])]);
+    h.prompt_with("and this").await?;
+    let event = comment_added(&url, 12, "SH-37", GERRIT_TRUSTED, second.3);
+    ensure!(h.gerrit_event(GERRIT_TOKEN, &event).await? == 200);
+    // Time for the webhook's review, read in the background, to be dropped.
+    polls(gerrit, 2).await?;
+    ensure!(
+        h.prompts_with("and this").len() == 1,
+        "the webhook heard it again"
     );
     Ok(())
 }

@@ -1,4 +1,5 @@
-//! What a Gerrit `comment-added` event says, and whether it may reach an agent.
+//! What a review on Gerrit says, from a `comment-added` event or a polled change message, and
+//! whether it may reach an agent.
 
 use crate::{config::GerritConfig, review::text};
 use serde_json::Value;
@@ -37,7 +38,7 @@ impl Account {
     }
 }
 
-/// A review posted on a change: a `comment-added` event.
+/// A review posted on a change: a `comment-added` event, or a change message the poll found.
 #[derive(Debug, PartialEq)]
 pub(super) struct Event {
     pub(super) project: String,
@@ -49,6 +50,8 @@ pub(super) struct Event {
     pub(super) author: Account,
     /// The review's change message (`Patch Set 2: Code-Review-1\n\n(3 comments)\n\n...`).
     pub(super) message: String,
+    /// The change message's id, when the poll found it; an event names none.
+    pub(super) id: Option<String>,
 }
 
 impl Event {
@@ -68,6 +71,24 @@ impl Event {
             patch_set: number(&p["patchSet"]["number"])?,
             author: Account::of(&p["author"]),
             message: s(&p["comment"]),
+            id: None,
+        })
+    }
+
+    /// `message`, a `ChangeMessageInfo` of `change`, a `ChangeInfo` the poll listed; `url` is
+    /// `GERRIT_URL`.
+    pub(super) fn of_message(url: &str, change: &Value, message: &Value) -> Option<Self> {
+        let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let (project, number) = (s(&change["project"]), change["_number"].as_u64()?);
+        Some(Self {
+            url: format!("{url}/c/{project}/+/{number}"),
+            project,
+            topic: s(&change["topic"]).trim().to_string(),
+            number,
+            patch_set: message["_revision_number"].as_u64()?,
+            author: Account::of(&message["author"]),
+            message: s(&message["message"]),
+            id: Some(s(&message["id"])),
         })
     }
 
@@ -76,6 +97,9 @@ impl Event {
     pub(super) fn screen(&self, watched: bool, cfg: &GerritConfig) -> Result<(), &'static str> {
         if !watched {
             return Err("another project");
+        }
+        if self.author.username.eq_ignore_ascii_case(&cfg.username) {
+            return Err("the agent's own");
         }
         if !trusts(cfg, &self.author) {
             return Err("untrusted author");
@@ -153,6 +177,26 @@ mod tests {
             .remove("topic");
         let no_topic = Event::parse(&no_topic).expect("parses");
         assert_eq!(no_topic.screen(true, &cfg), Err("change without a topic"));
+        let mut own = comment_added();
+        own["author"]["username"] = json!("Acme-Bot");
+        let own = Event::parse(&own).expect("parses");
+        assert_eq!(own.screen(true, &cfg), Err("the agent's own"));
+    }
+
+    #[test]
+    fn a_polled_message_is_a_review() {
+        let change = json!({"project": "team/app", "topic": " SH-8 ", "_number": 12});
+        let message = json!({
+            "id": "m2", "author": {"name": "Alice", "email": "alice@example.com", "username": "alice"},
+            "message": "Patch Set 2: Code-Review-1\n\n(1 comment)", "_revision_number": 2,
+        });
+        let event = Event::of_message("https://gerrit.example.com", &change, &message);
+        let want = Event {
+            id: Some("m2".into()),
+            ..Event::parse(&comment_added()).expect("comment-added parses")
+        };
+        assert_eq!(event, Some(want));
+        assert_eq!(Event::of_message("u", &json!({}), &message), None);
     }
 
     #[test]

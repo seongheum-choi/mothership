@@ -1,6 +1,8 @@
-//! Durable state: Linear OAuth tokens, the GitHub App user token and per-session bookkeeping,
-//! in `<home>/state.json`. Only `Store`'s methods know how the file is laid out; each takes
+//! Durable state: Linear OAuth tokens, the GitHub App user token, how far the Gerrit poll read
+//! and per-session bookkeeping, in `<home>/state.json`. Only `Store`'s methods know how the file is laid out; each takes
 //! or changes one part of it, so what must change together does so under one lock.
+
+mod sessions;
 
 use crate::shared::{SessionRec, Tokens, UserTokens};
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,20 @@ struct State {
     /// `mise_install`.
     #[serde(default)]
     mise_installed: HashMap<String, String>,
+    #[serde(default)]
+    gerrit_reviews: GerritReviews,
+}
+
+/// How far the Gerrit poll has read, and the review messages a turn was considered for.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct GerritReviews {
+    /// When the newest change message the poll has seen was written (Unix seconds); none
+    /// before its first poll.
+    polled: Option<u64>,
+    /// Messages claimed by the poll or the webhook (`<change>/<message id>`), by when they were
+    /// written.
+    claimed: HashMap<String, u64>,
 }
 
 pub struct Store {
@@ -130,6 +146,31 @@ impl Store {
     pub fn set_mise_installed(&self, repo: &str, hash: String) {
         self.update(|s| s.mise_installed.insert(repo.to_string(), hash));
     }
+
+    /// When the newest Gerrit change message the poll has seen was written.
+    pub fn gerrit_polled(&self) -> Option<u64> {
+        self.read(|s| s.gerrit_reviews.polled)
+    }
+
+    /// Records that the poll has seen messages up to `at`, forgetting the claims on messages
+    /// written before `keep`, which it no longer reads.
+    pub fn set_gerrit_polled(&self, at: u64, keep: u64) {
+        self.update(|s| {
+            s.gerrit_reviews.polled = Some(at);
+            s.gerrit_reviews
+                .claimed
+                .retain(|_, written| *written >= keep);
+        });
+    }
+
+    /// Claims the Gerrit review message `key`, written at `written`; false when the poll or
+    /// the webhook claimed it already.
+    pub fn claim_gerrit_review(&self, key: &str, written: u64) -> bool {
+        if self.read(|s| s.gerrit_reviews.claimed.contains_key(key)) {
+            return false;
+        }
+        self.update(|s| (s.gerrit_reviews.claimed.insert(key.to_string(), written)).is_none())
+    }
 }
 
 fn later(current: Option<u64>, reported: u64) -> u64 {
@@ -184,66 +225,6 @@ pub fn file_name(key: &str) -> String {
             }
         })
         .collect()
-}
-
-impl Store {
-    /// A copy of session `key`'s record.
-    pub fn session(&self, key: &str) -> Option<SessionRec> {
-        self.read(|s| s.sessions.get(key).cloned())
-    }
-
-    /// What `f` reads of the records, by session key, without copying them.
-    pub fn read_sessions<T>(&self, f: impl FnOnce(&HashMap<String, SessionRec>) -> T) -> T {
-        self.read(|s| f(&s.sessions))
-    }
-
-    /// Copies of the records `keep` accepts, by session key.
-    pub fn sessions_where(
-        &self,
-        keep: impl Fn(&SessionRec) -> bool,
-    ) -> HashMap<String, SessionRec> {
-        self.read(|s| {
-            (s.sessions.iter())
-                .filter(|(_, rec)| keep(rec))
-                .map(|(key, rec)| (key.clone(), rec.clone()))
-                .collect()
-        })
-    }
-
-    /// Records session `key` as `rec`, replacing any record it had.
-    pub fn insert_session(&self, key: &str, rec: SessionRec) {
-        self.update(|s| s.sessions.insert(key.to_string(), rec));
-    }
-
-    /// Applies `f` to session `key`'s record and saves it; `None`, changing nothing, when there
-    /// is no such session.
-    pub fn update_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> Option<T> {
-        self.update(|s| s.sessions.get_mut(key).map(f))
-    }
-
-    /// Applies `f` to session `key`'s record, starting an empty one when there is none, and
-    /// saves it.
-    pub fn upsert_session<T>(&self, key: &str, f: impl FnOnce(&mut SessionRec) -> T) -> T {
-        self.update(|s| f(s.sessions.entry(key.to_string()).or_default()))
-    }
-
-    /// Applies `f` to every record in one change saved once.
-    pub fn update_each_session(&self, f: impl FnMut(&mut SessionRec)) {
-        self.update(|s| s.sessions.values_mut().for_each(f));
-    }
-
-    /// Applies `f` to every record, by session key, in one change saved once, and collects
-    /// what it returns.
-    pub fn update_sessions<T>(
-        &self,
-        mut f: impl FnMut(&str, &mut SessionRec) -> Option<T>,
-    ) -> Vec<T> {
-        self.update(|s| {
-            (s.sessions.iter_mut())
-                .filter_map(|(key, rec)| f(key, rec))
-                .collect()
-        })
-    }
 }
 
 /// Moves the single session id of a record from before per-runner ids into place.
@@ -345,6 +326,27 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600, "tokens never readable by others");
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "no temporary file left behind");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_gerrit_review_is_claimed_once_until_the_poll_moves_past_it() {
+        let dir = std::env::temp_dir().join(format!("mothership-gerrit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let store = Store::open(path.clone(), vec!["first".into()]).unwrap();
+        assert_eq!(store.gerrit_polled(), None);
+        assert!(store.claim_gerrit_review("12/m1", 100));
+        assert!(store.claim_gerrit_review("12/m2", 200));
+        assert!(!store.claim_gerrit_review("12/m1", 100));
+        store.set_gerrit_polled(260, 150);
+        let reopened = Store::open(path, vec!["first".into()]).unwrap();
+        assert_eq!(reopened.gerrit_polled(), Some(260));
+        assert!(
+            !reopened.claim_gerrit_review("12/m2", 200),
+            "kept across a restart"
+        );
+        assert!(reopened.claim_gerrit_review("12/m1", 100), "forgotten");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

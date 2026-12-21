@@ -4,6 +4,7 @@
 use super::vars::Vars;
 use crate::shared::Tokens;
 use anyhow::{Result, bail};
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct LinearConfig {
@@ -121,19 +122,21 @@ pub struct GerritConfig {
     /// The agent's Gerrit account and its HTTP password, used only by mothership.
     pub username: String,
     pub http_password: String,
-    /// `GERRIT_WEBHOOK_TOKEN`: the bearer token `POST /gerrit-webhook` takes; unset, review
-    /// feedback is off.
+    /// `GERRIT_WEBHOOK_TOKEN`: the bearer token `POST /gerrit-webhook` takes; unset, the
+    /// webhook is off.
     pub webhook_token: Option<String>,
-    /// Account emails whose reviews are heard.
+    /// Account emails whose reviews are heard; empty, review feedback is off.
     pub trusted_emails: Vec<String>,
+    /// `GERRIT_POLL_SECONDS`: how often reviews are polled over REST while feedback is on.
+    pub poll_interval: Duration,
     /// What a review writes after `@` to address the agent: `GERRIT_MENTION`, or the username.
     pub mention: String,
 }
 
 impl GerritConfig {
     /// On when `GERRIT_URL` is set, which then needs the account's HTTP credentials. Review
-    /// feedback is on when `GERRIT_WEBHOOK_TOKEN` is set, which then needs
-    /// `GERRIT_TRUSTED_EMAILS`.
+    /// feedback is on when `GERRIT_TRUSTED_EMAILS` lists someone, which `GERRIT_WEBHOOK_TOKEN`
+    /// needs.
     pub(super) fn from_vars(
         vars: &Vars,
         inherited_password: Option<String>,
@@ -162,8 +165,14 @@ impl GerritConfig {
             },
             webhook_token,
             trusted_emails,
+            poll_interval: super::seconds(vars, "GERRIT_POLL_SECONDS", 60)?,
             mention,
         }))
+    }
+
+    /// Whether reviews reach sessions, by polling and, with its token, through the webhook.
+    pub fn hears_reviews(&self) -> bool {
+        !self.trusted_emails.is_empty()
     }
 }
 
