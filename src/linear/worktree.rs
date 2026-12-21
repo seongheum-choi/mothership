@@ -31,8 +31,16 @@ impl Linear {
         };
         let cfg = &self.settings;
         let dir = issue_dir(&cfg.worktrees_dir, &dir_name(rec), &repo.path, &repo.name).await;
+        let cut = !dir.exists();
+        let new_branch = !worktree::has_branch(&repo.path, &branch).await;
         let workspace =
             worktree::ensure(&repo.path, &dir, &branch, &repo.base_branch, &cfg.git_env).await?;
+        if let Err(e) = crate::host::check_new_worktree(&workspace) {
+            if cut && workspace == dir {
+                discard(key, repo, &workspace, new_branch.then_some(&branch)).await;
+            }
+            anyhow::bail!("{e}");
+        }
         let mise = crate::host::MiseInstall::of(
             &cfg.home,
             &cfg.mise_bin,
@@ -49,6 +57,20 @@ impl Linear {
             r.branch = Some(branch.clone());
         });
         Ok((workspace, branch))
+    }
+}
+
+/// Removes a worktree cut just now and refused, and the branch made with it, so the next turn
+/// cuts it again from what the default branch has then, rather than reusing either.
+async fn discard(key: &str, repo: &Repo, workspace: &Path, branch: Option<&String>) {
+    if !matches!(worktree::remove(&repo.path, workspace).await, Ok(true)) {
+        tracing::warn!("[{key}] cannot remove {}", workspace.display());
+        return;
+    }
+    if let Some(branch) = branch
+        && let Err(e) = worktree::delete_branch(&repo.path, branch).await
+    {
+        tracing::warn!("[{key}] cannot delete {branch}: {e:#}");
     }
 }
 
