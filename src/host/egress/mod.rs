@@ -99,8 +99,8 @@ impl Egress {
     /// [`super::confinement`]) with no way out but the proxy when `settings` are restricted:
     /// Seatbelt's profile, `argv[2]`, gets [`SEATBELT`]; bubblewrap runs inside another
     /// bubblewrap that has a network namespace of its own and the [`bridge`] in it, outside the
-    /// inner one's seccomp filter, which refuses the bridge's Unix socket, and its PID namespace,
-    /// so the run cannot reach the bridge.
+    /// inner one's seccomp filter and Landlock domain, either of which refuses the bridge the
+    /// proxy's Unix socket, and its PID namespace, so the run cannot reach the bridge.
     pub(super) fn confine(
         &self,
         sandbox: &str,

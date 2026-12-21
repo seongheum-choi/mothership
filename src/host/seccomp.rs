@@ -1,8 +1,8 @@
-//! The seccomp filter a bubblewrap run gets (`bwrap --seccomp`), which refuses it Unix sockets:
-//! mounts hide files, but a socket is how a process asks a service outside the sandbox
-//! (`systemd-run --user` over the user bus, Docker, ssh-agent) to run something for it, and an
-//! abstract socket has no path a mount could hide. Claude Code's sandbox refuses them the same
-//! way.
+//! The seccomp filter a bubblewrap run gets (`bwrap --seccomp`), which refuses it Unix sockets
+//! where the kernel cannot keep them to the run ([`super::landlock`]): mounts hide files, but a
+//! socket is how a process asks a service outside the sandbox (`systemd-run --user` over the
+//! user bus, Docker, ssh-agent) to run something for it, and an abstract socket has no path a
+//! mount could hide. Claude Code's sandbox refuses them the same way.
 
 use std::path::Path;
 
@@ -38,33 +38,43 @@ const NATIVE: Option<(u32, u32)> = Some((0xc000_00b7, 198));
 const NATIVE: Option<(u32, u32)> = None;
 
 /// The filter as `bwrap --seccomp` reads it: `struct sock_filter`s in native byte order.
-/// `socket(AF_UNIX, …)` and `io_uring` fail with `EPERM`, and so does every call from another
-/// architecture's ABI (a 32-bit process's `socketcall` hides its arguments). None on an
-/// architecture it has no syscall numbers for, where a run must not start.
-pub fn filter() -> Option<Vec<u8>> {
+/// `io_uring` fails with `EPERM`, and so does `socket(AF_UNIX, …)` when `refuse_unix`, and
+/// every call from another architecture's ABI (a 32-bit process's `socketcall` hides its
+/// arguments). None on an architecture it has no syscall numbers for, where a run must not
+/// start.
+pub fn filter(refuse_unix: bool) -> Option<Vec<u8>> {
     let (arch, socket) = NATIVE?;
-    Some(program(arch, socket).into_iter().flat_map(encode).collect())
+    let program = program(arch, refuse_unix.then_some(socket));
+    Some(program.into_iter().flat_map(encode).collect())
 }
 
 /// `(code, jump if true, jump if false, k)`; jumps count instructions skipped.
 type Insn = (u16, u8, u8, u32);
 
-fn program(arch: u32, socket: u32) -> Vec<Insn> {
-    // The last two instructions: allow at 10, refuse at 11. Each jump skips to one of them.
-    vec![
+/// `socket`, the native `socket` syscall's number, when `socket(AF_UNIX, …)` is refused.
+fn program(arch: u32, socket: Option<u32>) -> Vec<Insn> {
+    let unix = match socket {
+        Some(nr) => vec![
+            (JEQ, 0, 2, nr),
+            (LD_W_ABS, 0, 0, ARG0),
+            (JEQ, 1, 0, AF_UNIX),
+        ],
+        None => Vec::new(),
+    };
+    // `n` more instructions before the last two: allow, then refuse. Each jump skips to one.
+    let n = u8::try_from(unix.len()).expect("the socket check is three instructions");
+    let mut prog = vec![
         (LD_W_ABS, 0, 0, ARCH),
-        (JEQ, 0, 9, arch),
+        (JEQ, 0, 6 + n, arch),
         (LD_W_ABS, 0, 0, NR),
-        (JGE, 7, 0, X32),
-        (JEQ, 6, 0, IO_URING[0]),
-        (JEQ, 5, 0, IO_URING[1]),
-        (JEQ, 4, 0, IO_URING[2]),
-        (JEQ, 0, 2, socket),
-        (LD_W_ABS, 0, 0, ARG0),
-        (JEQ, 1, 0, AF_UNIX),
-        (RET, 0, 0, ALLOW),
-        (RET, 0, 0, REFUSE),
-    ]
+        (JGE, 4 + n, 0, X32),
+        (JEQ, 3 + n, 0, IO_URING[0]),
+        (JEQ, 2 + n, 0, IO_URING[1]),
+        (JEQ, 1 + n, 0, IO_URING[2]),
+    ];
+    prog.extend(unix);
+    prog.extend([(RET, 0, 0, ALLOW), (RET, 0, 0, REFUSE)]);
+    prog
 }
 
 fn encode((code, jt, jf, k): Insn) -> Vec<u8> {
@@ -97,8 +107,8 @@ mod tests {
     const ARCH_X: u32 = 0xc000_003e;
 
     /// What the filter answers for a call, run as the kernel runs a classic BPF program.
-    fn answer(arch: u32, nr: u32, arg0: u32) -> u32 {
-        let prog = program(ARCH_X, 41);
+    fn answer(socket: Option<u32>, arch: u32, nr: u32, arg0: u32) -> u32 {
+        let prog = program(ARCH_X, socket);
         let (mut pc, mut acc) = (0, 0);
         loop {
             let (code, jt, jf, k) = prog[pc];
@@ -123,25 +133,32 @@ mod tests {
     }
 
     #[test]
-    fn refuses_unix_sockets_only() {
-        assert_eq!(answer(ARCH_X, 41, AF_UNIX), REFUSE);
-        assert_eq!(answer(ARCH_X, 41, 2), ALLOW, "AF_INET");
-        assert_eq!(answer(ARCH_X, 41, 10), ALLOW, "AF_INET6");
-        assert_eq!(answer(ARCH_X, 53, AF_UNIX), ALLOW, "socketpair");
-        assert_eq!(answer(ARCH_X, 0, AF_UNIX), ALLOW, "read");
-        for nr in IO_URING {
-            assert_eq!(answer(ARCH_X, nr, 0), REFUSE);
+    fn refuses_unix_sockets_only_when_asked() {
+        for socket in [Some(41), None] {
+            let answer = |arch, nr, arg0| answer(socket, arch, nr, arg0);
+            let unix = if socket.is_some() { REFUSE } else { ALLOW };
+            assert_eq!(answer(ARCH_X, 41, AF_UNIX), unix);
+            assert_eq!(answer(ARCH_X, 41, 2), ALLOW, "AF_INET");
+            assert_eq!(answer(ARCH_X, 41, 10), ALLOW, "AF_INET6");
+            assert_eq!(answer(ARCH_X, 53, AF_UNIX), ALLOW, "socketpair");
+            assert_eq!(answer(ARCH_X, 0, AF_UNIX), ALLOW, "read");
+            for nr in IO_URING {
+                assert_eq!(answer(ARCH_X, nr, 0), REFUSE);
+            }
+            assert_eq!(answer(ARCH_X, X32 | 0x29, AF_UNIX), REFUSE, "x32");
+            assert_eq!(answer(0x4000_0003, 102, 0), REFUSE, "i386");
         }
-        assert_eq!(answer(ARCH_X, X32 | 0x29, AF_UNIX), REFUSE, "x32");
-        assert_eq!(answer(0x4000_0003, 102, 0), REFUSE, "i386");
-        let bytes = filter().expect("tests run on x86_64 or aarch64");
-        assert_eq!(bytes.len(), program(0, 0).len() * 8);
+        let bytes = filter(true).expect("tests run on x86_64 or aarch64");
+        assert_eq!(bytes.len(), program(0, Some(0)).len() * 8);
+        assert_eq!(filter(false).unwrap().len(), program(0, None).len() * 8);
     }
 
-    /// The filter and mounts as bubblewrap applies them, on this machine.
+    /// The filter, mounts and Landlock domain as bubblewrap applies them, on this machine: with
+    /// Unix sockets refused, and, where the kernel and a built mothership allow, kept to the run.
     #[cfg(target_os = "linux")]
     #[test]
     fn bwrap_closes_the_ways_out() {
+        use std::os::{linux::net::SocketAddrExt, unix::net};
         use std::process::Command;
         const BWRAP: &str = "/usr/bin/bwrap";
         // bubblewrap cannot start under an agent's own sandbox, nor where it is missing or
@@ -161,23 +178,20 @@ mod tests {
         std::fs::create_dir_all(base.join("ws")).unwrap();
         std::fs::create_dir_all(base.join("own")).unwrap();
         let d = std::fs::canonicalize(&base).unwrap();
-        let file = d.join("own/seccomp.bpf");
-        std::fs::write(&file, filter().unwrap()).unwrap();
-        let settings = serde_json::json!({});
-        let made = wrapped(
-            BWRAP,
-            &file,
-            super::super::bwrap::args(&settings, &[d.join("ws")], &d.join("own"), None),
-        );
-        let sandboxed = |cmd: &str| {
-            Command::new(&made[0])
-                .args(&made[1..])
-                .args(["/bin/sh", "-c", cmd])
-                .current_dir(&d)
-                .status()
-                .unwrap()
-                .success()
-        };
+        // What ssh-agent or a user's other services would listen on, by path and abstract.
+        let _outside = net::UnixListener::bind(d.join("outside.sock")).unwrap();
+        let name = format!("mothership-sc-{}", std::process::id());
+        let abstract_at = net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let _abstract = net::UnixListener::bind_addr(&abstract_at).unwrap();
+        // The test binary cannot be `mothership unix-scope`; the one `cargo test` built can.
+        let built = (std::env::current_exe().unwrap().parent().unwrap().parent())
+            .map(|dir| dir.join("mothership"))
+            .filter(|bin| bin.exists());
+        let mut ways = vec![("refused", None)];
+        match built {
+            Some(bin) if super::super::landlock::supported() => ways.push(("scoped", Some(bin))),
+            _ => eprintln!("skipped the Landlock run: no Landlock ABI 9 or no built mothership"),
+        }
         let free = |cmd: &str| {
             Command::new("/bin/sh")
                 .args(["-c", cmd])
@@ -185,21 +199,61 @@ mod tests {
                 .unwrap()
                 .success()
         };
-        assert!(sandboxed("echo > ws/a"));
-        let socket =
-            |family| format!("perl -MSocket -e 'socket(S, {family}, SOCK_STREAM, 0) or exit 1'");
-        if free(&socket("AF_UNIX")) {
-            assert!(!sandboxed(&socket("AF_UNIX")));
-            assert!(sandboxed(&socket("AF_INET")));
-        } else {
-            eprintln!("skipped the socket check: no perl to open one");
-        }
-        // The escape this filter closes: a command the user's systemd runs outside the sandbox.
-        let escape = "systemd-run --user --pipe --quiet true";
-        if free(escape) {
-            assert!(!sandboxed(escape));
-        } else {
-            eprintln!("skipped the systemd-run check: no user manager to ask");
+        for (way, helper) in ways {
+            let file = d.join(format!("own/{way}.bpf"));
+            std::fs::write(&file, filter(helper.is_none()).unwrap()).unwrap();
+            let mut args = super::super::bwrap::args(
+                &serde_json::json!({}),
+                &[d.join("ws")],
+                &d.join("own"),
+                None,
+            );
+            if let Some(bin) = &helper {
+                super::super::landlock::wrap(&mut args, bin);
+            }
+            let made = wrapped(BWRAP, &file, args);
+            let sandboxed = |cmd: &str| {
+                Command::new(&made[0])
+                    .args(&made[1..])
+                    .args(["/bin/sh", "-c", cmd])
+                    .current_dir(&d)
+                    .status()
+                    .unwrap()
+                    .success()
+            };
+            assert!(sandboxed("echo > ws/a"), "{way}");
+            let perl = |code: &str| format!("perl -MSocket -e '{code} or exit 1'");
+            let connect = |to: &str| {
+                perl(&format!(
+                    "socket(S, AF_UNIX, SOCK_STREAM, 0) && connect(S, pack_sockaddr_un(\"{to}\"))"
+                ))
+            };
+            // Served and reached inside the run, as OpenTofu's providers are.
+            let own = |at: &str| {
+                perl(&format!(
+                    "socket(L, AF_UNIX, SOCK_STREAM, 0) && bind(L, pack_sockaddr_un(\"{at}\")) \
+                     && listen(L, 1) && socket(C, AF_UNIX, SOCK_STREAM, 0) \
+                     && connect(C, pack_sockaddr_un(\"{at}\"))"
+                ))
+            };
+            if free(&connect("outside.sock")) {
+                assert!(!sandboxed(&connect("outside.sock")), "{way}");
+                assert!(!sandboxed(&connect(&format!("\\0{name}"))), "{way}");
+                let ours = sandboxed(&own(&format!("own/{way}.sock")))
+                    && sandboxed(&own(&format!("\\0{name}-{way}")));
+                assert_eq!(ours, helper.is_some(), "{way}");
+                assert!(sandboxed(&perl("socket(S, AF_INET, SOCK_STREAM, 0)")));
+            } else {
+                eprintln!("skipped the socket check: no perl to open one");
+            }
+            // The escape this filter closes: a command the user's systemd runs outside the
+            // sandbox.
+            let escape = "systemd-run --user --pipe --quiet true";
+            if free(escape) {
+                assert!(!sandboxed(escape), "{way}");
+            } else {
+                eprintln!("skipped the systemd-run check: no user manager to ask");
+            }
         }
         std::fs::remove_dir_all(&base).unwrap();
     }

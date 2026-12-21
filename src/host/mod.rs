@@ -12,6 +12,7 @@ mod command;
 mod egress;
 mod files;
 mod git;
+mod landlock;
 mod process;
 mod request;
 mod sandbox;
@@ -25,6 +26,7 @@ pub use command::prompt as commands_prompt;
 pub use egress::{COMMAND as EGRESS_BRIDGE, Egress, bridge as egress_bridge};
 pub use git::prompt as git_prompt;
 pub use git::{GitRuns, MiseInstall, broken_marker, refuse_broken};
+pub use landlock::{COMMAND as UNIX_SCOPE, run as unix_scope};
 pub use sandbox::Runtime;
 pub use sandbox::prompt as sandbox_prompt;
 pub use watch::{Watch, watch};
@@ -108,7 +110,7 @@ pub fn run_root(state: &Path) -> PathBuf {
 }
 
 /// At startup, empties [`run_root`], makes it private and writes bubblewrap's seccomp filter
-/// into it, and makes [`codex::state_root`]: both must exist for sessions' deny rules to name
+/// into it (refusing Unix sockets where [`landlock`] cannot keep them to the run), and makes [`codex::state_root`]: both must exist for sessions' deny rules to name
 /// them.
 pub fn reset_run_root(state: &Path) -> std::io::Result<()> {
     let root = run_root(state);
@@ -118,7 +120,7 @@ pub fn reset_run_root(state: &Path) -> std::io::Result<()> {
     private_dir(&root)?;
     // Here, where no session or run may write, rather than in a run's own directory: a session
     // could swap the filter in its directory before its next Codex turn.
-    if let Some(filter) = seccomp::filter() {
+    if let Some(filter) = seccomp::filter(!landlock::supported()) {
         files::write_new(&root.join(seccomp::FILE), &filter)?;
     }
     private_dir(&codex::state_root(state))
@@ -164,7 +166,8 @@ pub fn env(settings: &Value, agent: &[(String, String)], egress: &Egress) -> Vec
 /// also write `/dev`, `own` and, for Codex, Codex's state in its home. `session` is the
 /// session's directory, which mothership watches for requests, so the run may not replace it. Not the shared temporary
 /// directories, where one run could reach another's files or plant some for unconfined tools.
-/// bubblewrap does not start at all where there is no seccomp filter. When `settings` limit the
+/// bubblewrap does not start at all where there is no seccomp filter, and starts the program in
+/// [`landlock`]'s domain where the kernel has it. When `settings` limit the
 /// network, `egress`'s proxy is its only way out (see [`Egress::confine`]).
 #[expect(
     clippy::too_many_arguments,
@@ -183,8 +186,12 @@ pub fn confinement(
     let mut workspace = vec![cwd.to_path_buf()];
     workspace.extend(crate::config::sandbox::workspace_clone_git(cwd));
     let argv = if is_bwrap(sandbox) {
-        seccomp::filter().ok_or("no seccomp filter for this architecture")?;
-        let args = bwrap::args(settings, &workspace, own, codex);
+        seccomp::filter(true).ok_or("no seccomp filter for this architecture")?;
+        let mut args = bwrap::args(settings, &workspace, own, codex);
+        if landlock::supported() {
+            let exe = std::env::current_exe().map_err(|e| format!("locating mothership: {e}"))?;
+            landlock::wrap(&mut args, &exe);
+        }
         seccomp::wrapped(sandbox, filter, args)
     } else {
         let mut always = seatbelt::subpath(Path::new("/dev"));
@@ -312,7 +319,9 @@ mod tests {
                 "{mount:?} in {bwrap:?}"
             );
         }
-        assert_eq!(bwrap.last().map(String::as_str), Some("--"));
+        // The program follows, behind `mothership unix-scope` where Landlock keeps its sockets.
+        let after = if landlock::supported() { 3 } else { 1 };
+        assert_eq!(bwrap[bwrap.len() - after], "--");
         // A Codex turn gets the seccomp filter as a host run does.
         assert_eq!(
             bwrap[3..7],

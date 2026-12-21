@@ -14,8 +14,9 @@ use std::{
 const DEPTH: usize = 3;
 
 /// Hidden from every run besides what the rules hide: users' runtime directories (their
-/// session buses, `systemd --user`, agents' sockets) and Docker's socket. [`super::seccomp`]
-/// already refuses a run Unix sockets; this keeps them out of reach should it not load.
+/// session buses, `systemd --user`, agents' sockets) and Docker's socket. [`super::landlock`]
+/// already keeps a run to its own Unix sockets, or [`super::seccomp`] refuses it them; this
+/// keeps them out of reach should neither load.
 const SERVICES: [&str; 3] = ["/run/user", "/run/docker.sock", "/var/run/docker.sock"];
 
 /// What a run may do at a path and everything below it, until a deeper mount says otherwise.
