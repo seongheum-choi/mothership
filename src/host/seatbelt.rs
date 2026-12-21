@@ -17,10 +17,11 @@ use std::{
 ///   Bash write ([`PROTECTED_FILES`], [`PROTECTED_DIRS`]), but for `.idea`;
 /// - `own` (the run's own directory) is readable and writable whatever the rules say;
 /// - `workspace`, `own` and `session` (the session's directory, where it asks for runs) cannot
-///   themselves be removed, renamed or replaced, nor any `.git` moved away, since mothership
-///   reads and writes those paths again after the run, and a `.git` moved aside and back would
-///   carry hooks past the `.git/hooks` rule; the other `allowWrite` paths can, as under Claude
-///   Code's sandbox, so a tool may make and remove one as its lock (Playwright's `__dirlock`);
+///   themselves be removed, renamed or replaced, nor any `.git` but those under `own` moved
+///   away, since mothership reads and writes those paths again after the run, and a `.git` moved
+///   aside and back would carry hooks past the `.git/hooks` rule; the other `allowWrite` paths
+///   can, as under Claude Code's sandbox, so a tool may make and remove one as its lock
+///   (Playwright's `__dirlock`);
 /// - signals reach only processes in the same sandbox, as under Claude Code's;
 /// - [`ESCAPES`]: nothing outside the sandbox can be asked to run something for it.
 ///
@@ -62,9 +63,11 @@ pub(super) fn profile(
     let mut protected = rules(EDIT);
     protected.extend(protected_filters());
     rule(&mut sb, "deny file-write*", &protected);
+    // Before `own`'s rule, which overrides it: a `.git` the run makes under its own directory
+    // (a test's `git init` in `TMPDIR`) is the run's to remove; mothership never reads it.
+    sb.push_str("(deny file-write-unlink (regex #\"/\\.git$\"))\n");
     rule(&mut sb, "allow file-read* file-write*", &subpath(own));
     rule(&mut sb, "deny file-write*", &fixed);
-    sb.push_str("(deny file-write-unlink (regex #\"/\\.git$\"))\n");
     sb
 }
 
@@ -310,10 +313,10 @@ mod tests {
                  (allow file-write* (subpath \"/h/.m/worktrees/A\") (subpath \"/h/.cargo/registry\") \
                  (subpath \"/h/.m/progress/s1\") (subpath \"/h/.codex/sessions\"))\n\
                  (deny file-write* (subpath \"/h/.m/worktrees/B\") (literal \"/h/.m/repos/r/.git/config\") {})\n\
+                 (deny file-write-unlink (regex #\"/\\.git$\"))\n\
                  (allow file-read* file-write* (subpath \"/h/.m/host-runs/r1\"))\n\
                  (deny file-write* (literal \"/h/.m/worktrees/A\") (literal \"/h/.m/host-runs/r1\") \
-                 (literal \"/h/.m/progress/s1\"))\n\
-                 (deny file-write-unlink (regex #\"/\\.git$\"))\n",
+                 (literal \"/h/.m/progress/s1\"))\n",
                 ESCAPES,
                 protected.join(" ")
             )
@@ -389,6 +392,7 @@ mod tests {
             "sess",
             "outside",
             "cache",
+            "clone/.git",
         ] {
             std::fs::create_dir_all(base.join(dir)).unwrap();
         }
@@ -396,7 +400,9 @@ mod tests {
         std::fs::write(d.join("secret/s"), "s").unwrap();
         let settings = json!({
             "permissions": {"deny": [format!("Read(/{}/secret/**)", d.display())]},
-            "sandbox": {"filesystem": {"allowWrite": [d.join("sess"), d.join("cache/lock")]}},
+            "sandbox": {"filesystem": {
+                "allowWrite": [d.join("sess"), d.join("cache/lock"), d.join("clone")],
+            }},
         });
         let made = profile(
             &settings,
@@ -421,6 +427,10 @@ mod tests {
             "echo > sess/r.json",
             "echo > ws/sub/.git/x",
             "mkdir cache/lock && echo > cache/lock/x && rm cache/lock/x && rmdir cache/lock",
+            // A repository the run makes in its `TMPDIR`, and removes again.
+            "mkdir -p secret/own/t/.git/hooks && echo > secret/own/t/.git/config \
+             && mv secret/own/t/.git secret/own/t/.gitx && mv secret/own/t/.gitx secret/own/t/.git \
+             && rm -rf secret/own/t",
         ] {
             assert!(runs(allowed), "{allowed}");
         }
@@ -452,6 +462,8 @@ mod tests {
             "echo > ws/.ENVRC",
             "echo > ws/sub/.git/hooks/pre-commit",
             "mv ws/sub/.git ws/sub/.gitx",
+            "mv clone/.git clone/.gitx",
+            "rmdir clone/.git",
             "rm -f sess/r.json && rmdir sess",
             "mv secret/own secret/own2",
             "mv ws ws2",
