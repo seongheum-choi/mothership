@@ -1,5 +1,5 @@
 //! What `repos.json` cannot say about itself: each entry's directory, clone and files on disk,
-//! whether two entries' paths overlap, and where a clone's `origin` points.
+//! whether two entries' paths overlap, where a clone's `origin` points, and git run in a clone.
 
 use super::Repo;
 use anyhow::{Context, Result, bail};
@@ -18,21 +18,7 @@ pub(super) fn check_on_disk(repo: &Repo) -> Result<PathBuf> {
     let resolved = std::fs::canonicalize(&repo.path)
         .with_context(|| format!("repo {name:?} path {}", repo.path.display()))?;
     if repo.git {
-        let mut git = crate::config::accounts::host_command("git");
-        // git's message goes into the error; keep it in English whatever the host locale.
-        git.env("LC_ALL", "C");
-        // A pre-commit hook exports these; they would answer for another repository.
-        for var in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_INDEX_FILE",
-        ] {
-            git.env_remove(var);
-        }
-        let top = git
-            .arg("-C")
-            .arg(&repo.path)
+        let top = git(&repo.path)
             .args(["rev-parse", "--show-toplevel"])
             .output()
             .context("running git")?;
@@ -64,10 +50,26 @@ pub(super) fn check_on_disk(repo: &Repo) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+/// git in the clone at `path`, whatever repository the environment names.
+pub(super) fn git(path: &Path) -> std::process::Command {
+    let mut git = crate::config::accounts::host_command("git");
+    // git's message goes into errors; keep it in English whatever the host locale.
+    git.env("LC_ALL", "C");
+    // A pre-commit hook exports these; they would answer for another repository.
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    ] {
+        git.env_remove(var);
+    }
+    git.arg("-C").arg(path);
+    git
+}
+
 pub fn origin_url(path: &Path) -> Result<String> {
-    let out = crate::config::accounts::host_command("git")
-        .arg("-C")
-        .arg(path)
+    let out = git(path)
         .args(["remote", "get-url", "origin"])
         .output()
         .context("running git remote get-url origin")?;

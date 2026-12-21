@@ -2,11 +2,13 @@
 //! issue belongs to.
 
 mod disk;
+mod gerrit;
 mod load;
 mod runs;
 mod select;
 
 pub use disk::origin_url;
+pub use gerrit::check as check_gerrit;
 pub use load::load;
 pub use select::{IssueFacts, Ref, select};
 
