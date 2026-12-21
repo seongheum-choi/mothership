@@ -6,6 +6,7 @@
 mod agent;
 mod bins;
 pub mod mcp;
+mod settings_hooks;
 mod tmp;
 mod turn_dir;
 

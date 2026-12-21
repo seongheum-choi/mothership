@@ -54,9 +54,10 @@ impl Place {
         // fails the turn.
         let chosen = choice::for_turn(instance, key, &self.rec, &self.scopes());
         let place = self;
-        let plugin_dirs = instance.plugin_dirs();
+        let mut plugin_dirs = instance.plugin_dirs();
         let mut readable = place.readable;
         readable.extend(plugin_dirs.iter().cloned());
+        plugin_dirs.push(instance.settings_hooks(key, &place.cwd)?);
         let mut mcp_configs = instance.mcp_configs(key)?;
         mcp_configs.extend(place.mcp_configs);
         let settings = instance.agent_settings(key, &place.cwd, &readable, &place.deny);

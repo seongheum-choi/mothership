@@ -63,6 +63,10 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
     // The instance's tokens and secrets: neither the Read tool nor Bash, which the sandbox
     // holds to the same rules, may read it.
     std::fs::write(state.join(".env"), "# GH_TOKEN=...\n")?;
+    // Agents run with only plugin hooks allowed; the user's settings' hooks come back as one.
+    let stop = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}});
+    std::fs::create_dir_all(h.home.join(".claude"))?;
+    std::fs::write(h.home.join(".claude/settings.json"), stop.to_string())?;
     let issue = issue(10, "Fix it.");
     h.mock.add_issue(&issue);
     ensure!(h.linear(created("s10", &issue, "context of SH-10")).await? == 200);
@@ -82,21 +86,23 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
         "{call}"
     );
     let args = argv(&call);
-    // `HOME` holds `.mothership` and `src/app`; the worktree is `.mothership/worktrees/SH-10`.
+    // `HOME` holds `.claude`, `.mothership` and `src/app`; the worktree is `.mothership/worktrees/SH-10`.
     // `host-runs/` holds runs' private directories and `codex/` sessions' parts of Codex's
     // home, which no session may read or write.
     let mut deny = vec![
+        deny_dir(&h.home.join(".claude")),
         deny_file(&state.join(".env")),
         deny_dir(&state.join("codex")),
         deny_dir(&state.join("host-runs")),
         deny_dir(&state.join("mcp")),
+        deny_dir(&state.join("settings-hooks")),
         deny_file(&state.join("state.json")),
     ];
     deny.push(deny_edit_file(&state.join(".env")));
     // The control socket is there where this sandbox let mothership make it.
     let socket = state.join("cli.sock");
     if socket.exists() {
-        deny.insert(1, deny_file(&socket));
+        deny.insert(2, deny_file(&socket));
         deny.push(deny_edit_file(&socket));
     }
     deny.push(deny_edit_dir(&state.join("codex")));
@@ -105,6 +111,7 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
     // `repos/` and `worktrees/` hold the empty `.env` that stops dotenv searches; it stays
     // readable, and like the rest of the state, not editable.
     deny.push(deny_edit_dir(&state.join("repos")));
+    deny.push(deny_edit_dir(&state.join("settings-hooks")));
     deny.push(deny_edit_file(&state.join("state.json")));
     deny.push(deny_edit_file(&state.join("worktrees/.env")));
     // The clone's `.git` stays editable for git's own writes, but for its config and hooks.
@@ -129,6 +136,11 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
         "{system_prompt}"
     );
     let mcp_config = state.join("mcp/s10.json").display().to_string();
+    let hooks_plugin = state.join("settings-hooks/s10");
+    let hooks: Value =
+        serde_json::from_slice(&std::fs::read(hooks_plugin.join("hooks/hooks.json"))?)?;
+    ensure!(hooks == stop, "{hooks}");
+    let hooks_plugin = hooks_plugin.display().to_string();
     let expected = [
         "-p",
         "--input-format",
@@ -139,6 +151,8 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
         "--permission-mode",
         "bypassPermissions",
         "--strict-mcp-config",
+        "--managed-settings",
+        r#"{"strictPluginOnlyCustomization":["hooks"]}"#,
         "--model",
         "opus",
         "--fallback-model",
@@ -149,6 +163,8 @@ async fn linear_agent_is_launched_in_the_sandbox(ctx: Ctx) -> Result<()> {
         system_prompt,
         "--mcp-config",
         &mcp_config,
+        "--plugin-dir",
+        &hooks_plugin,
     ];
     ensure!(args == expected, "argv {args:#?}\nexpected {expected:#?}");
     Ok(())
@@ -240,6 +256,7 @@ async fn linear_mode_from_labels_shapes_the_agent(ctx: Ctx) -> Result<()> {
         deny_dir(&state.join("host-runs")),
         deny_dir(&state.join("mcp")),
         deny_dir(&state.join("modes")),
+        deny_dir(&state.join("settings-hooks")),
         deny_file(&state.join("state.json")),
         deny_file(&state.join(".env")),
     ];
@@ -253,6 +270,7 @@ async fn linear_mode_from_labels_shapes_the_agent(ctx: Ctx) -> Result<()> {
     expected.push(deny_edit_dir(&state.join("mcp")));
     expected.push(deny_edit_dir(&state.join("modes")));
     expected.push(deny_edit_dir(&state.join("repos")));
+    expected.push(deny_edit_dir(&state.join("settings-hooks")));
     expected.push(deny_edit_file(&state.join("state.json")));
     expected.push(deny_edit_file(&state.join("worktrees/.env")));
     let clone_git = h.home.join("src/app/.git");
