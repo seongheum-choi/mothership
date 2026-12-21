@@ -60,6 +60,14 @@ impl Place {
         let mut mcp_configs = instance.mcp_configs(key)?;
         mcp_configs.extend(place.mcp_configs);
         let settings = instance.agent_settings(key, &place.cwd, &readable, &place.deny);
+        let mut env = instance.agent_env(place.surface);
+        // For the repository's `commands`, such as a push to `refs/for/<base>%topic=<issue>`.
+        if !place.rec.identifier.is_empty() {
+            env.push(("MOTHERSHIP_ISSUE".into(), place.rec.identifier.clone()));
+        }
+        if let Some(git) = &place.git {
+            env.push(("MOTHERSHIP_BASE".into(), git.base.clone()));
+        }
         Ok(Launch {
             runner: chosen.runner,
             pinned: chosen.pinned,
@@ -78,7 +86,7 @@ impl Place {
             note: chosen.note,
             mcp_configs,
             plugin_dirs,
-            env: instance.agent_env(place.surface),
+            env,
         })
     }
 }

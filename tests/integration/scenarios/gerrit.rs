@@ -2,13 +2,13 @@
 //! the session.
 
 use crate::{
-    fake::{HOLD, RELEASE},
+    fake::{HOLD, HOST_COMMAND, RELEASE},
     harness::{Ctx, GERRIT_TOKEN, GERRIT_TRUSTED, Harness, Setup, Skipped, eventually},
     scenarios::{Scenario, argv, created, flag, issue, prompted, scenarios},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio};
+use std::{path::Path, process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 pub const ALL: &[(&str, Scenario)] = scenarios![
@@ -16,6 +16,7 @@ pub const ALL: &[(&str, Scenario)] = scenarios![
     gerrit_password_stays_out_of_codex,
     gerrit_access_requires_an_allowed_host,
     gerrit_review_continues_the_session_of_its_topic,
+    gerrit_repository_commands_get_the_turn_grant,
 ];
 
 /// The repository's `origin`: a Gerrit project on the mock's host, over SSH as pilots clone it.
@@ -156,6 +157,58 @@ async fn gerrit_password_stays_out_of_codex(ctx: Ctx) -> Result<()> {
             .any(|key| key == "MOTHERSHIP_GERRIT_TOKEN")
     );
     Ok(())
+}
+
+/// A command of a repository reviewing in Gerrit gets the issue key, the base branch and the
+/// turn's Gerrit grant, so it can push for review, but never the password. A reload that points a
+/// Gerrit repository's sessions at a GitHub origin keeps the repositories they had.
+async fn gerrit_repository_commands_get_the_turn_grant(ctx: Ctx) -> Result<()> {
+    let setup = Setup {
+        gerrit: true,
+        repos: vec![("app", ORIGIN), ("web", "o/web")],
+        env: vec![("AGENT_ENV", "FAKE_LOG,GERRIT_HTTP_PASSWORD".into())],
+        ..Setup::default()
+    };
+    let h = Harness::start(&ctx, setup).await?;
+    let repos = |web: Value| {
+        json!([
+            {"name": "app", "path": h.home.join("src/app"), "review_backend": "gerrit",
+             "commands": {"setup": "env > env.txt"}},
+            web,
+        ])
+        .to_string()
+    };
+    let web = h.home.join("src/web");
+    std::fs::write(
+        h.home.join(".mothership/repos.json"),
+        repos(json!({"name": "web", "path": web})),
+    )?;
+    let first = issue(34, "Push it [repo=app]");
+    h.mock.add_issue(&first);
+    let prompt = format!("push {HOST_COMMAND}");
+    ensure!(h.linear(created("s34", &first, &prompt)).await? == 200);
+    h.activity_within(Duration::from_secs(30), "s34", "response", 1)
+        .await?;
+    let env = std::fs::read_to_string(h.home.join(".mothership/worktrees/SH-34/env.txt"))?;
+    for line in ["MOTHERSHIP_ISSUE=SH-34", "MOTHERSHIP_BASE=main"] {
+        ensure!(env.lines().any(|l| l == line), "{line} in {env}");
+    }
+    ensure!(env.contains("MOTHERSHIP_GERRIT_TOKEN=") && env.contains(".insteadOf"));
+    ensure!(
+        !env.contains("GERRIT_HTTP_PASSWORD") && !env.contains(crate::gerrit::HTTP_PASSWORD),
+        "{env}"
+    );
+
+    std::fs::write(
+        h.home.join(".mothership/repos.json"),
+        repos(json!({"name": "web", "path": web, "review_backend": "gerrit"})),
+    )?;
+    let other = issue(35, "Again [repo=app]");
+    h.mock.add_issue(&other);
+    ensure!(h.linear(created("s35", &other, "context of SH-35")).await? == 200);
+    h.logged(r#"repo "web" reviews in Gerrit, but the origin of"#)
+        .await?;
+    h.logged("; keeping the current repositories").await
 }
 
 /// With `REVIEW_BACKEND=gerrit`, sessions are told to push to `refs/for/` with the issue key as

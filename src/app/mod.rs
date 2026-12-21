@@ -72,7 +72,7 @@ impl App {
         if let Some(seed) = &cfg.linear.seed_tokens {
             store.seed_linear_tokens(seed);
         }
-        let live = Arc::new(Live::load(&cfg.home, &cfg.user_home)?);
+        let live = Arc::new(Live::load(&cfg)?);
         warn_without_gerrit(&live.repos(), cfg.review, cfg.gerrit.is_some());
         let github = cfg
             .github

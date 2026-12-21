@@ -3,7 +3,8 @@
 //! `.env` changes. Other `.env` keys are read once at startup, so a change to one is only logged.
 
 use super::repos::Repo;
-use super::{model::ModelDefaults, vars::Vars};
+use super::{Config, model::ModelDefaults, vars::Vars};
+use crate::shared::ReviewBackend;
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
@@ -53,6 +54,10 @@ struct Seen {
 pub struct Live {
     home: PathBuf,
     user_home: PathBuf,
+    /// `REVIEW_BACKEND` and `GERRIT_URL`, read once at startup, which a Gerrit repository's
+    /// origin is checked against.
+    review: ReviewBackend,
+    gerrit_url: Option<String>,
     repos: RwLock<Arc<Vec<Repo>>>,
     models: RwLock<ModelDefaults>,
     seen: Mutex<Seen>,
@@ -60,13 +65,18 @@ pub struct Live {
 
 impl Live {
     /// Loads the repository list at startup, where a broken one is an error.
-    pub fn load(home: &Path, user_home: &Path) -> Result<Self> {
+    pub fn load(cfg: &Config) -> Result<Self> {
+        let (home, user_home) = (&cfg.home, &cfg.user_home);
         let stamps = Stamps::read(home);
         let vars = Vars::load(home);
+        let gerrit_url = cfg.gerrit.as_ref().map(|g| g.url.clone());
         let repos = load_repos(&vars, home, user_home)?;
+        super::repos::check_gerrit(&repos, cfg.review, gerrit_url.as_deref())?;
         Ok(Self {
-            home: home.to_path_buf(),
-            user_home: user_home.to_path_buf(),
+            home: home.clone(),
+            user_home: user_home.clone(),
+            review: cfg.review,
+            gerrit_url,
             repos: RwLock::new(Arc::new(repos)),
             models: RwLock::new(ModelDefaults::from_vars(&vars)),
             seen: Mutex::new(Seen { stamps, vars }),
@@ -107,7 +117,11 @@ impl Live {
             *current = models;
         }
         drop(current);
-        let repos = match load_repos(vars, &self.home, &self.user_home) {
+        let repos = load_repos(vars, &self.home, &self.user_home).and_then(|repos| {
+            super::repos::check_gerrit(&repos, self.review, self.gerrit_url.as_deref())?;
+            Ok(repos)
+        });
+        let repos = match repos {
             Ok(repos) => repos,
             Err(e) => {
                 tracing::warn!("settings: {e:#}; keeping the current repositories");
