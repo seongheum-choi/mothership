@@ -158,12 +158,15 @@ mod tests {
             return;
         }
         let base = std::env::temp_dir().join(format!("mothership-sc-{}", std::process::id()));
-        std::fs::create_dir_all(base.join("ws")).unwrap();
-        std::fs::create_dir_all(base.join("own")).unwrap();
+        for dir in ["ws/.git", "clone/.git", "own"] {
+            std::fs::create_dir_all(base.join(dir)).unwrap();
+        }
         let d = std::fs::canonicalize(&base).unwrap();
         let file = d.join("own/seccomp.bpf");
         std::fs::write(&file, filter().unwrap()).unwrap();
-        let settings = serde_json::json!({});
+        let settings = serde_json::json!({
+            "sandbox": {"filesystem": {"allowWrite": [d.join("clone")]}},
+        });
         let made = wrapped(
             BWRAP,
             &file,
@@ -186,6 +189,16 @@ mod tests {
                 .success()
         };
         assert!(sandboxed("echo > ws/a"));
+        // A repository the run makes in its `TMPDIR` is its own; the workspace's and the
+        // clone's `.git` are not.
+        assert!(sandboxed(
+            "mkdir -p own/t/.git/hooks && echo > own/t/.git/config \
+             && mv own/t/.git own/t/.gitx && mv own/t/.gitx own/t/.git && rm -rf own/t"
+        ));
+        for git in ["ws/.git", "clone/.git"] {
+            assert!(!sandboxed(&format!("mv {git} {git}x")), "{git}");
+            assert!(!sandboxed(&format!("rmdir {git}")), "{git}");
+        }
         let socket =
             |family| format!("perl -MSocket -e 'socket(S, {family}, SOCK_STREAM, 0) or exit 1'");
         if free(&socket("AF_UNIX")) {
