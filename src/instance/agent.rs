@@ -42,6 +42,13 @@ impl Instance {
         self.cfg.plugin_dirs()
     }
 
+    /// The plugin holding the hooks of the settings files session `key`'s agent in `workspace`
+    /// reads (see [`super::settings_hooks`]). Not readable to the agent: it repeats the user's
+    /// settings, which are not either.
+    pub fn settings_hooks(&self, key: &str, workspace: &Path) -> anyhow::Result<PathBuf> {
+        super::settings_hooks::plugin(&self.cfg, key, workspace)
+    }
+
     /// The MCP configs session `key`'s agent gets: the Linear proxy's, then `MCP_CONFIGS`.
     pub fn mcp_configs(&self, key: &str) -> anyhow::Result<Vec<PathBuf>> {
         let mut configs = vec![super::mcp::config(&self.cfg, key)?];

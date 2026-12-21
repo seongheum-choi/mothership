@@ -5,6 +5,15 @@ use super::{Event, Launch};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+/// The managed settings mothership passes as Claude Code's embedding host: only managed and
+/// plugin hooks run. Claude Code runs a hook outside the sandbox, and reads skills, commands
+/// and agents with `hooks:` in their frontmatter from files a session can write: a nested
+/// `<dir>/.claude/skills/`, or a skill `.claude/skills/` links to under `.agents/`. The hooks of
+/// the settings files, which no session can write, come back as a plugin (see
+/// `instance/settings_hooks.rs`). An admin's managed settings on the host drop these unless
+/// they set `parentSettingsBehavior` to `merge`.
+const MANAGED_SETTINGS: &str = r#"{"strictPluginOnlyCustomization":["hooks"]}"#;
+
 pub(super) fn command(bin: &std::path::Path, launch: &Launch) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
@@ -19,6 +28,8 @@ pub(super) fn command(bin: &std::path::Path, launch: &Launch) -> Command {
         "--permission-mode",
         &launch.permission_mode,
         "--strict-mcp-config",
+        "--managed-settings",
+        MANAGED_SETTINGS,
     ])
     .args([
         "--model",
