@@ -1,4 +1,5 @@
-//! Gerrit's REST API as the agent's account: the review a `comment-added` event announced.
+//! Gerrit's REST API as the agent's account: the changes the poll reads, and the review an event
+//! or a polled message announced.
 
 use super::{
     event::{Account, Event},
@@ -19,10 +20,24 @@ pub(super) struct Comment {
     pub(super) message: String,
 }
 
-/// `GET <GERRIT_URL>/a/<path>`, with Gerrit's `)]}'` guard line taken off the JSON.
-async fn get(http: &reqwest::Client, cfg: &GerritConfig, path: &str) -> Result<Value> {
+/// A review's comments, and the change message it claims, when it is found.
+#[derive(Debug, PartialEq)]
+pub(super) struct Review {
+    /// `<change>/<message id>` and when it was written (Unix seconds).
+    pub(super) claim: Option<(String, u64)>,
+    pub(super) comments: Vec<Comment>,
+}
+
+/// `GET <GERRIT_URL>/a/<path>?<query>`, with Gerrit's `)]}'` guard line taken off the JSON.
+async fn get(
+    http: &reqwest::Client,
+    cfg: &GerritConfig,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<Value> {
     let res = http
         .get(format!("{}/a/{path}", cfg.url))
+        .query(query)
         .basic_auth(&cfg.username, Some(&cfg.http_password))
         .send()
         .await
@@ -36,37 +51,78 @@ async fn get(http: &reqwest::Client, cfg: &GerritConfig, path: &str) -> Result<V
     serde_json::from_str(json).with_context(|| format!("GET {path}: not JSON"))
 }
 
-/// The comments of the review `event` announced, or `None` when it is the agent's own.
+/// The changes the agent's account owns that were updated within the last `age` seconds, with
+/// their messages and their authors' emails (`ChangeInfo`s).
+pub(super) async fn own_changes(
+    http: &reqwest::Client,
+    cfg: &GerritConfig,
+    age: u64,
+) -> Result<Value> {
+    // shortcut: one page (Gerrit's query limit, newest first), ignoring `_more_changes`; page
+    // with `S=` if one poll interval ever sees that many changes updated.
+    let q = format!("owner:self -age:{age}s");
+    let query = [
+        ("q", q.as_str()),
+        ("o", "MESSAGES"),
+        ("o", "DETAILED_ACCOUNTS"),
+    ];
+    get(http, cfg, "changes/", &query).await
+}
+
+/// The review `event` announced, or `None` when it is the agent's own.
 pub(super) async fn review(
     http: &reqwest::Client,
     cfg: &GerritConfig,
     event: &Event,
-) -> Result<Option<Vec<Comment>>> {
-    let messages = get(http, cfg, &format!("changes/{}/messages", event.number)).await?;
-    let comments = get(http, cfg, &format!("changes/{}/comments", event.number)).await?;
+) -> Result<Option<Review>> {
+    let messages = get(
+        http,
+        cfg,
+        &format!("changes/{}/messages", event.number),
+        &[],
+    )
+    .await?;
+    let comments = get(
+        http,
+        cfg,
+        &format!("changes/{}/comments", event.number),
+        &[],
+    )
+    .await?;
     Ok(select(&messages, &comments, event))
 }
 
-/// Finds the event's change message among `messages` (`ChangeMessageInfo`s): the author's
-/// newest with the event's text. The review's comments are the author's in `comments` (path to
+/// Finds the event's change message among `messages` (`ChangeMessageInfo`s): the one with its
+/// id, or for an event, which names none, the author's newest with the event's text. The
+/// review's comments are the author's in `comments` (path to
 /// `CommentInfo`s) written when it was: Gerrit stamps a review's message and comments with one
 /// time, kept to the second in the message. Without such a message, the event's text stands
 /// alone rather than borrow another review's comments.
-fn select(messages: &Value, comments: &Value, event: &Event) -> Option<Vec<Comment>> {
+fn select(messages: &Value, comments: &Value, event: &Event) -> Option<Review> {
     let second = |v: &Value| s(v).get(..19).unwrap_or_default().to_string();
     let message = messages
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| Account::of(&m["author"]).same(&event.author))
-        .filter(|m| s(&m["message"]).trim() == event.message.trim())
+        .filter(|m| match &event.id {
+            Some(id) => s(&m["id"]) == id,
+            None => {
+                Account::of(&m["author"]).same(&event.author)
+                    && s(&m["message"]).trim() == event.message.trim()
+            }
+        })
         .max_by_key(|m| s(&m["date"]));
     let Some(message) = message else {
-        return Some(Vec::new());
+        return Some(Review {
+            claim: None,
+            comments: Vec::new(),
+        });
     };
     if message["tag"] == TAG {
         return None;
     }
+    let claim = format!("{}/{}", event.number, s(&message["id"]));
+    let claim = Some((claim, timestamp(s(&message["date"])).unwrap_or_default()));
     let written = second(&message["date"]);
     let mut found = Vec::new();
     for (path, list) in comments.as_object().into_iter().flatten() {
@@ -85,7 +141,24 @@ fn select(messages: &Value, comments: &Value, event: &Event) -> Option<Vec<Comme
             }
         }
     }
-    Some(found)
+    Some(Review {
+        claim,
+        comments: found,
+    })
+}
+
+/// A Gerrit timestamp (`2026-11-07 10:05:00.000000000`, in UTC) as Unix seconds.
+pub(super) fn timestamp(date: &str) -> Option<u64> {
+    let field = |range: std::ops::Range<usize>| date.get(range)?.parse::<i64>().ok();
+    let (y, m, d) = (field(0..4)?, field(5..7)?, field(8..10)?);
+    let (h, min, sec) = (field(11..13)?, field(14..16)?, field(17..19)?);
+    // Days from 1970-01-01 to the date in the proleptic Gregorian calendar, after Howard
+    // Hinnant's `days_from_civil`, with years starting in March.
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec).ok()
 }
 
 fn s(v: &Value) -> &str {
@@ -118,7 +191,10 @@ mod tests {
             ],
             "/PATCHSET_LEVEL": [comment("top", &alice, "2026-11-07 10:05:00.000000000", None)],
         });
-        let found = select(&messages, &comments, &event).expect("not the agent's own");
+        let review = select(&messages, &comments, &event).expect("not the agent's own");
+        let when = timestamp("2026-11-07 10:05:00.000000000");
+        assert_eq!(review.claim, Some(("12/m2".into(), when.expect("a date"))));
+        let found = review.comments;
         let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -135,6 +211,26 @@ mod tests {
                 message: "new text".into(),
             }
         );
+        let polled = Event {
+            id: Some("m3".into()),
+            ..event
+        };
+        let review = select(&messages, &comments, &polled).expect("not the agent's own");
+        assert_eq!(review.claim.map(|(key, _)| key).as_deref(), Some("12/m3"));
+        assert!(review.comments.is_empty(), "m3 wrote no comments");
+    }
+
+    #[test]
+    fn gerrit_timestamps_are_utc_seconds() {
+        assert_eq!(timestamp("1970-01-01 00:00:00.000000000"), Some(0));
+        assert_eq!(timestamp("2000-03-01 00:00:01"), Some(951_868_801));
+        assert_eq!(timestamp("2024-02-29 23:59:59.5"), Some(1_709_251_199));
+        assert_eq!(
+            timestamp("2026-11-07 10:05:00.000000000"),
+            Some(1_794_045_900)
+        );
+        assert_eq!(timestamp("1969-12-31 23:59:59"), None);
+        assert_eq!(timestamp("2026-11-07"), None);
     }
 
     #[test]
@@ -143,10 +239,14 @@ mod tests {
         let author = json!({"email": "alice@example.com"});
         let tagged = json!([{"author": author, "date": "2026-11-07 10:05:00.000000000", "message": event.message, "tag": TAG}]);
         assert_eq!(select(&tagged, &json!({}), &event), None);
+        let alone = Some(Review {
+            claim: None,
+            comments: Vec::new(),
+        });
         let none = json!([{"author": {"email": "x@example.com"}, "date": "d", "message": "m"}]);
         assert_eq!(
             select(&none, &json!({}), &event),
-            Some(Vec::new()),
+            alone,
             "no message by the author: the event's text alone"
         );
         let other = json!([{"author": author, "date": "2026-11-07 10:06:00.000000000", "message": "Patch Set 3: Code-Review+1"}]);
@@ -154,7 +254,7 @@ mod tests {
             {"id": "c9", "author": author, "updated": "2026-11-07 10:06:00.000000000", "message": "other review"},
         ]});
         assert_eq!(
-            select(&other, &comments, &event),
+            select(&other, &comments, &event).map(|r| r.comments),
             Some(Vec::new()),
             "another review's message lends it no comments"
         );

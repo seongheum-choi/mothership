@@ -70,6 +70,7 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
         username: "acme-bot".into(),
         http_password: "secret".into(),
         webhook_token: None,
+        poll_interval: std::time::Duration::from_secs(60),
         trusted_emails: Vec::new(),
         mention: "acme-bot".into(),
     };

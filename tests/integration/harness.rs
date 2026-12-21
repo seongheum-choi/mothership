@@ -104,6 +104,7 @@ pub struct Harness {
     pub home: PathBuf,
     pub mock: Mock,
     pub gerrit: Option<GerritMock>,
+    env: Vec<(&'static str, String)>,
     child: Child,
     url: String,
     http: reqwest::Client,
@@ -177,46 +178,24 @@ impl Harness {
         env.extend(setup.env);
 
         let http = reqwest::Client::new();
-        let log = dir.join("mothership.log");
-        let mut attempt = 0;
-        loop {
-            // A free port can be taken by another scenario's mock before mothership binds it.
-            attempt += 1;
-            let port = free_port()?;
-            let url = format!("http://127.0.0.1:{port}");
-            let stdout = std::fs::File::create(&log)?;
-            let mut child = Command::new(env!("CARGO_BIN_EXE_mothership"))
-                .env_clear()
-                .envs(env.iter().cloned())
-                .env("BIND", format!("127.0.0.1:{port}"))
-                .env("BASE_URL", &url)
-                .current_dir(&dir)
-                .stdin(Stdio::null())
-                .stderr(stdout.try_clone()?)
-                .stdout(stdout)
-                .kill_on_drop(true)
-                .spawn()
-                .context("starting mothership")?;
-            match wait_ready(&http, &url, &log, &mut child).await {
-                Ok(()) => {
-                    return Ok(Self {
-                        dir,
-                        home,
-                        mock,
-                        gerrit,
-                        child,
-                        url,
-                        http,
-                    });
-                }
-                Err(_)
-                    if attempt < 5
-                        && std::fs::read_to_string(&log)
-                            .unwrap_or_default()
-                            .contains("Address already in use") => {}
-                Err(e) => return Err(e),
-            }
-        }
+        let (child, url) = spawn(&dir, &env, &http).await?;
+        Ok(Self {
+            dir,
+            home,
+            mock,
+            gerrit,
+            env,
+            child,
+            url,
+            http,
+        })
+    }
+
+    /// Starts mothership again, after [`Harness::terminate`], on the same home and mocks, with a
+    /// fresh log.
+    pub async fn start_again(&mut self) -> Result<()> {
+        (self.child, self.url) = spawn(&self.dir, &self.env, &self.http).await?;
+        Ok(())
     }
 
     pub async fn post(&self, path: &str, headers: &[(&str, &str)], body: Vec<u8>) -> Result<u16> {
@@ -404,6 +383,44 @@ impl Harness {
             .await
             .context("mothership did not exit after SIGTERM")?
             .context("waiting for mothership")
+    }
+}
+
+/// Starts mothership in `dir` with `env` on a free port; returns it and its URL.
+async fn spawn(
+    dir: &Path,
+    env: &[(&'static str, String)],
+    http: &reqwest::Client,
+) -> Result<(Child, String)> {
+    let log = dir.join("mothership.log");
+    let mut attempt = 0;
+    loop {
+        // A free port can be taken by another scenario's mock before mothership binds it.
+        attempt += 1;
+        let port = free_port()?;
+        let url = format!("http://127.0.0.1:{port}");
+        let stdout = std::fs::File::create(&log)?;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mothership"))
+            .env_clear()
+            .envs(env.iter().cloned())
+            .env("BIND", format!("127.0.0.1:{port}"))
+            .env("BASE_URL", &url)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stderr(stdout.try_clone()?)
+            .stdout(stdout)
+            .kill_on_drop(true)
+            .spawn()
+            .context("starting mothership")?;
+        match wait_ready(http, &url, &log, &mut child).await {
+            Ok(()) => return Ok((child, url)),
+            Err(_)
+                if attempt < 5
+                    && std::fs::read_to_string(&log)
+                        .unwrap_or_default()
+                        .contains("Address already in use") => {}
+            Err(e) => return Err(e),
+        }
     }
 }
 

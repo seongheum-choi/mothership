@@ -31,7 +31,9 @@ impl App {
         if let Some(hook) = self.github_hook() {
             router = router.merge(crate::review::github::routes(hook));
         }
-        if let Some(hook) = self.gerrit_hook() {
+        if let Some(hook) = self.gerrit_hook().map(Arc::new) {
+            // The poll lives as long as the routes, which are built once.
+            crate::review::gerrit::poll::start(Arc::clone(&hook));
             router = router.merge(crate::review::gerrit::routes(hook));
         }
         router.with_state(self.clone())

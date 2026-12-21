@@ -28,6 +28,10 @@ pub struct Recorded {
     pub comments: HashMap<String, Value>,
     /// `POST /a/changes/{change}/revisions/{revision}/review`: change, revision and body.
     pub reviews: Vec<(String, String, Value)>,
+    /// What the poll's `GET /a/changes/?q=owner:self ...` answers: `ChangeInfo`s with messages.
+    pub changes: Vec<Value>,
+    /// How many times the poll has listed them.
+    pub polls: usize,
 }
 
 type Shared = Arc<Mutex<Recorded>>;
@@ -52,22 +56,7 @@ impl GerritMock {
                 "/a/changes/{change}/revisions/{revision}/review",
                 post(review),
             )
-            .route(
-                "/a/changes/",
-                get(|headers: HeaderMap, uri: axum::http::Uri| async move {
-                    if authorized(&headers)
-                        && uri.query()
-                            == Some(&format!(
-                                "q=project:team%2Fapp+commit:{}+-is:abandoned",
-                                "a".repeat(40)
-                            ))
-                    {
-                        gerrit_json(&json!([{"_number":12}]))
-                    } else {
-                        (StatusCode::FORBIDDEN, String::new())
-                    }
-                }),
-            )
+            .route("/a/changes/", get(changes))
             .route("/a/changes/{change}/messages", get(messages))
             .route("/a/changes/{change}/comments", get(comments))
             .with_state(recorded.clone());
@@ -94,6 +83,38 @@ impl GerritMock {
         recorded.messages.insert(number.to_string(), messages);
         recorded.comments.insert(number.to_string(), comments);
     }
+
+    pub fn set_changes(&self, changes: Vec<Value>) {
+        self.recorded.lock().expect("gerrit mock poisoned").changes = changes;
+    }
+}
+
+/// The unshipped-work hook's lookup of a commit, and the poll's listing of the agent's changes.
+async fn changes(
+    State(recorded): State<Shared>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> (StatusCode, String) {
+    let query = uri.query().unwrap_or_default();
+    if !authorized(&headers) {
+        return (StatusCode::FORBIDDEN, String::new());
+    }
+    if query
+        == format!(
+            "q=project:team%2Fapp+commit:{}+-is:abandoned",
+            "a".repeat(40)
+        )
+    {
+        return gerrit_json(&json!([{"_number":12}]));
+    }
+    if query.starts_with("q=owner%3Aself+-age%3A")
+        && query.ends_with("&o=MESSAGES&o=DETAILED_ACCOUNTS")
+    {
+        let mut recorded = recorded.lock().expect("gerrit mock poisoned");
+        recorded.polls += 1;
+        return gerrit_json(&Value::from(recorded.changes.clone()));
+    }
+    (StatusCode::FORBIDDEN, String::new())
 }
 
 fn authorized(headers: &HeaderMap) -> bool {
