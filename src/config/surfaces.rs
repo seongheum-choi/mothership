@@ -115,6 +115,13 @@ impl GitHubAppConfig {
     }
 }
 
+/// A Gerrit account and its HTTP password.
+#[derive(Clone)]
+pub struct GerritLogin {
+    pub username: String,
+    pub http_password: String,
+}
+
 #[derive(Clone)]
 pub struct GerritConfig {
     /// `GERRIT_URL` without trailing slashes, such as `https://gerrit.example.com`.
@@ -122,6 +129,9 @@ pub struct GerritConfig {
     /// The agent's Gerrit account and its HTTP password, used only by mothership.
     pub username: String,
     pub http_password: String,
+    /// `GERRIT_UPLOAD_USERNAME` and `GERRIT_UPLOAD_PASSWORD`: the account pushes sign in with
+    /// instead, so it uploads and owns the agent's changes.
+    pub uploader: Option<GerritLogin>,
     /// `GERRIT_WEBHOOK_TOKEN`: the bearer token `POST /gerrit-webhook` takes; unset, the
     /// webhook is off.
     pub webhook_token: Option<String>,
@@ -163,6 +173,11 @@ impl GerritConfig {
                 Some(password) => password,
                 None => vars.require(super::git_credentials::PASSWORD)?,
             },
+            uploader: uploader(
+                vars.get("GERRIT_UPLOAD_USERNAME"),
+                vars.get(super::git_credentials::UPLOAD_PASSWORD),
+                std::env::var_os(super::git_credentials::UPLOAD_PASSWORD).is_some(),
+            )?,
             webhook_token,
             trusted_emails,
             poll_interval: super::seconds(vars, "GERRIT_POLL_SECONDS", 60)?,
@@ -173,6 +188,26 @@ impl GerritConfig {
     /// Whether reviews reach sessions, by polling and, with its token, through the webhook.
     pub fn hears_reviews(&self) -> bool {
         !self.trusted_emails.is_empty()
+    }
+}
+
+/// The upload account, when both its settings are there. Its password must not come from the
+/// process environment, which every child would inherit.
+fn uploader(
+    username: Option<String>,
+    password: Option<String>,
+    in_environment: bool,
+) -> Result<Option<GerritLogin>> {
+    if in_environment {
+        bail!("set GERRIT_UPLOAD_PASSWORD in <home>/.env, not in the process environment");
+    }
+    match (username, password) {
+        (None, None) => Ok(None),
+        (Some(username), Some(http_password)) => Ok(Some(GerritLogin {
+            username,
+            http_password,
+        })),
+        _ => bail!("GERRIT_UPLOAD_USERNAME and GERRIT_UPLOAD_PASSWORD are set only together"),
     }
 }
 
@@ -215,7 +250,7 @@ fn linear_api_url(setting: Option<String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{linear_api_url, trusts, validate_gerrit_url};
+    use super::{linear_api_url, trusts, uploader, validate_gerrit_url};
 
     #[test]
     fn gerrit_url_is_a_public_base_url() {
@@ -228,6 +263,20 @@ mod tests {
         ] {
             assert!(validate_gerrit_url(url).is_err());
         }
+    }
+
+    #[test]
+    fn the_upload_account_needs_both_settings_outside_the_environment() {
+        let set = |v: &str| Some(v.to_string());
+        assert!(uploader(None, None, false).unwrap().is_none());
+        let login = uploader(set("alice"), set("pw"), false).unwrap().unwrap();
+        assert_eq!(
+            (login.username.as_str(), login.http_password.as_str()),
+            ("alice", "pw")
+        );
+        assert!(uploader(set("alice"), None, false).is_err());
+        assert!(uploader(None, set("pw"), false).is_err());
+        assert!(uploader(set("alice"), set("pw"), true).is_err());
     }
 
     #[test]

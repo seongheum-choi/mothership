@@ -69,10 +69,17 @@ async fn forward(State(g): State<Arc<Gateway>>, request: Request) -> Result<Resp
     let path =
         super::target::path(&scope, &parts.method, &parts.uri).ok_or(StatusCode::FORBIDDEN)?;
     let receive = git && path.ends_with("/git-receive-pack");
+    // Covers the ref advertisement a push starts with, whose account Gerrit checks too.
+    let (username, password) = match &g.cfg.uploader {
+        Some(login) if git && path.ends_with("git-receive-pack") => {
+            (&login.username, &login.http_password)
+        }
+        _ => (&g.cfg.username, &g.cfg.http_password),
+    };
     let mut upstream = g
         .client
         .request(parts.method.clone(), format!("{}/a/{path}", g.cfg.url))
-        .basic_auth(&g.cfg.username, Some(&g.cfg.http_password));
+        .basic_auth(username, Some(password));
     if git {
         for name in ["git-protocol", "content-type", "content-encoding"] {
             if let Some(value) = parts.headers.get(name) {

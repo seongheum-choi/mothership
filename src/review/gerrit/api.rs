@@ -51,8 +51,8 @@ async fn get(
     serde_json::from_str(json).with_context(|| format!("GET {path}: not JSON"))
 }
 
-/// The changes the agent's account owns that were updated within the last `age` seconds, with
-/// their messages and their authors' emails (`ChangeInfo`s).
+/// The changes the agent's account or the upload account owns that were updated within the last
+/// `age` seconds, with their messages and their authors' emails (`ChangeInfo`s).
 pub(super) async fn own_changes(
     http: &reqwest::Client,
     cfg: &GerritConfig,
@@ -60,13 +60,20 @@ pub(super) async fn own_changes(
 ) -> Result<Value> {
     // shortcut: one page (Gerrit's query limit, newest first), ignoring `_more_changes`; page
     // with `S=` if one poll interval ever sees that many changes updated.
-    let q = format!("owner:self -age:{age}s");
+    let q = owned(cfg.uploader.as_ref().map(|u| u.username.as_str()), age);
     let query = [
         ("q", q.as_str()),
         ("o", "MESSAGES"),
         ("o", "DETAILED_ACCOUNTS"),
     ];
     get(http, cfg, "changes/", &query).await
+}
+
+fn owned(uploader: Option<&str>, age: u64) -> String {
+    match uploader {
+        Some(name) => format!("(owner:self OR owner:{name}) -age:{age}s"),
+        None => format!("owner:self -age:{age}s"),
+    }
 }
 
 /// The review `event` announced, or `None` when it is the agent's own.
@@ -218,6 +225,15 @@ mod tests {
         let review = select(&messages, &comments, &polled).expect("not the agent's own");
         assert_eq!(review.claim.map(|(key, _)| key).as_deref(), Some("12/m3"));
         assert!(review.comments.is_empty(), "m3 wrote no comments");
+    }
+
+    #[test]
+    fn lists_the_upload_accounts_changes_too() {
+        assert_eq!(owned(None, 60), "owner:self -age:60s");
+        assert_eq!(
+            owned(Some("alice"), 60),
+            "(owner:self OR owner:alice) -age:60s"
+        );
     }
 
     #[test]

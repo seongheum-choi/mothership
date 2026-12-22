@@ -1,5 +1,5 @@
 //! Gerrit review: agents push changes and answer review comments on Gerrit with the account in
-//! `GERRIT_USERNAME`, through git and the `gerrit-reply` wrapper. Reviews come back by polling
+//! `GERRIT_USERNAME`, pushing with the one in `GERRIT_UPLOAD_USERNAME` when set, through git and the `gerrit-reply` wrapper. Reviews come back by polling
 //! the agent's changes over REST (`poll.rs`) and, with its token, through
 //! `POST /gerrit-webhook` as `comment-added` events, and continue the Linear session of the
 //! issue whose key is the change's topic.
@@ -144,6 +144,7 @@ mod tests {
             url: "https://gerrit.example.com".into(),
             username: "acme-bot".into(),
             http_password: "secret".into(),
+            uploader: None,
             webhook_token: Some("token".into()),
             trusted_emails: vec!["Alice@Example.com".into()],
             poll_interval: std::time::Duration::from_secs(60),

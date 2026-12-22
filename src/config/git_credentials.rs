@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 pub const PASSWORD: &str = "GERRIT_HTTP_PASSWORD";
+pub const UPLOAD_PASSWORD: &str = "GERRIT_UPLOAD_PASSWORD";
 pub const PASSWORD_STDIN: &str = "--gerrit-password-stdin";
 
 /// Mutating the process environment is unsafe in Rust 2024. Before starting any threads,

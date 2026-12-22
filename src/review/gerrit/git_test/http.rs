@@ -14,9 +14,13 @@ pub(super) async fn authenticated_origin(root: PathBuf) -> String {
     let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
         let root = root.clone();
         async move {
-            if headers.get("authorization").and_then(|h| h.to_str().ok())
-                != Some("Basic YWNtZS1ib3Q6c2VjcmV0")
-            {
+            // `alice:upload-secret` for a push, `acme-bot:secret` for everything else.
+            let account = if uri.to_string().ends_with("git-receive-pack") {
+                "Basic YWxpY2U6dXBsb2FkLXNlY3JldA=="
+            } else {
+                "Basic YWNtZS1ib3Q6c2VjcmV0"
+            };
+            if headers.get("authorization").and_then(|h| h.to_str().ok()) != Some(account) {
                 return Err(StatusCode::UNAUTHORIZED);
             }
             let (service, advertise) = match uri.path_and_query().unwrap().as_str() {

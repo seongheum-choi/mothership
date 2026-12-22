@@ -17,6 +17,8 @@ mod vars;
 
 pub use model::ModelDefaults;
 pub use reload::Live;
+#[cfg(test)]
+pub use surfaces::GerritLogin;
 pub use surfaces::{
     GerritConfig, GitHubAppConfig, GitHubConfig, LinearConfig, ZulipConfig, trusts,
 };
@@ -131,7 +133,9 @@ impl Config {
         });
 
         let mut keys = vars.list("AGENT_ENV");
-        keys.retain(|k| k != git_credentials::PASSWORD);
+        keys.retain(|k| {
+            ![git_credentials::PASSWORD, git_credentials::UPLOAD_PASSWORD].contains(&k.as_str())
+        });
         let accounts = accounts::Accounts::load(&vars, &mut keys);
         Ok(Self {
             bind: vars.get("BIND").unwrap_or_else(|| "127.0.0.1:3456".into()),

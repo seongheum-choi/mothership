@@ -69,6 +69,10 @@ async fn service_fetch_and_agent_push_sign_in_via_the_proxy() {
         url: url.clone(),
         username: "acme-bot".into(),
         http_password: "secret".into(),
+        uploader: Some(crate::config::GerritLogin {
+            username: "alice".into(),
+            http_password: "upload-secret".into(),
+        }),
         webhook_token: None,
         poll_interval: std::time::Duration::from_secs(60),
         trusted_emails: Vec::new(),
